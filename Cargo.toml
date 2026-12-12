@@ -1,0 +1,11 @@
+[workspace]
+members = ["backend", "runtime"]
+resolver = "3"
+
+[profile.release]
+# File/line frames for symbolicating native panics, without shipping full debug info.
+debug = "line-tables-only"
+split-debuginfo = "packed"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }

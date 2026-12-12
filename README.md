@@ -1,0 +1,86 @@
+# Exam Platform Desktop App
+
+The desktop app (dApp) candidates take freeCodeCamp exams on. It shows exam content to the candidate and observes the station. It is part of the [Exam Platform](https://github.com/freeCodeCamp/exam-platform), and talks only to that repo's Auth API (aAPI).
+
+|             |                                                                              |
+| ----------- | ---------------------------------------------------------------------------- |
+| `frontend/` | React, TanStack Query/Router, built by Vite (`index.html`, `vite.config.ts`) |
+| `backend/`  | Tauri crate `desktop-app`                                                    |
+| `runtime/`  | Crate for environment, tracing + Sentry, and exit codes                      |
+| Reaches     | aAPI only, at `AUTH_API_URL`                                                 |
+| Dev port    | `localhost:1420` (Vite, fixed for Tauri)                                     |
+
+## Prerequisites
+
+| Tool                                                             | Version                                   |
+| ---------------------------------------------------------------- | ----------------------------------------- |
+| [Rust](https://rustup.rs/)                                       | stable, `>= 1.95` (`rust-toolchain.toml`) |
+| [Bun](https://bun.sh/)                                           | `1.4.2`                                   |
+| [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) | Linux: webkit2gtk-4.1, libsoup-3          |
+
+## Getting Started
+
+```bash
+bun install
+cp .env.example .env
+bun run tauri:dev     # Vite + Tauri, with backend/tauri.dev.conf.json
+bun run tauri:build   # release bundle
+```
+
+In development, the app expects aAPI at `http://127.0.0.1:13001`. To run aAPI, see the [Exam Platform](https://github.com/freeCodeCamp/exam-platform) repo.
+
+Other commands:
+
+```bash
+bun run check         # tsc -b
+bun run fmt           # oxfmt
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked
+cargo test --workspace --locked
+bun tauri icon public/logo.svg -o backend/icons
+```
+
+## Environment Variables
+
+All except `RUST_LOG` are read at build time: the process environment first, then `.env`. The app runs on candidate machines, so there is no deployment environment to read at runtime.
+
+| Name           | Required                         | Default                                 | Where Set                   | Description                                                                     |
+| -------------- | -------------------------------- | --------------------------------------- | --------------------------- | ------------------------------------------------------------------------------- |
+| `ENVIRONMENT`  | no                               | `production`                            | Process environment, `.env` | `development`, `staging` or `production`. Read by `build.rs` and Vite.          |
+| `SENTRY_DSN`   | unless `ENVIRONMENT=development` | empty                                   | Process environment, `.env` | Sentry project DSN, baked in with `env!`. Empty disables Sentry in development. |
+| `AUTH_API_URL` | unless `ENVIRONMENT=development` | `http://127.0.0.1:13001` in development | Process environment, `.env` | Auth API origin, baked into the frontend by Vite. Build fails if missing.       |
+| `RUST_LOG`     | no                               | `info`                                  | Process environment         | Read at runtime. Filters what reaches stdout (development) and Sentry.          |
+
+## Releases
+
+| Workflow             | Trigger                     | Does                                                                                           |
+| -------------------- | --------------------------- | ---------------------------------------------------------------------------------------------- |
+| `checks.yml`         | PR, push to `main`          | `tsc`, `cargo fmt`, `clippy`, `test`                                                           |
+| `pr-title.yml`       | PR                          | Conventional commit PR title                                                                   |
+| `build.yml`          | PR, called by the two below | Unsigned build matrix on PRs; signed builds uploaded to the release when called                |
+| `release-please.yml` | push to `main`              | Release PR. On merge: draft `production/<version>` release, signed build, R2 upload            |
+| `publish.yml`        | manual                      | `staging` or `development` release candidate `<env>/<version>-rc.<n>`, signed build, R2 upload |
+| `upload-to-r2.yml`   | dispatched by the above     | Syncs the release to R2 under `<env>/`, then publishes the draft release                       |
+
+`AUTH_API_URL` is set by `build.yml` from the environment: `https://auth-api.freecodecamp.dev` (staging), `https://auth-api.freecodecamp.org` (production).
+
+Repository secrets:
+
+| Name                                                                          | For                                                             |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `SENTRY_DSN`                                                                  | Baked into staging and production builds                        |
+| `SENTRY_AUTH_TOKEN`                                                           | Uploading native debug symbols                                  |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`             | Signing updater artifacts                                       |
+| `APPLE_DEVELOPER_ID_CERT`, `KEYCHAIN_PASSWORD`                                | macOS code signing                                              |
+| `MAC_APP_DIRECT_PROVISIONING_PROFILE`                                         | macOS provisioning profile for `org.freecodecamp.exam-platform` |
+| `APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_API_KEY`                       | macOS notarization                                              |
+| `AZURE_VAULT_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Windows code signing with `relic`                               |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_ENDPOINT` | R2 upload                                                       |
+
+Repository variables: `SENTRY_ORG`, `SENTRY_PROJECT`.
+
+`bun run tauri:build` signs by default. Without the signing keys and provisioning profile, build unsigned:
+
+```bash
+bun run tauri:build --no-sign --config '{ "bundle": { "createUpdaterArtifacts": false, "macOS": { "files": null } } }'
+```

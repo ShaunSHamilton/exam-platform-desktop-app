@@ -1,0 +1,86 @@
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    outputs:
+      released: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      release_id: ${{ steps.find.outputs.release_id }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+
+      - name: find release
+        id: find
+        if: steps.release.outputs.release_created == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+          VERSION: ${{ steps.release.outputs.version }}
+        with:
+          script: |
+            const tagName = process.env.TAG_NAME
+            if (tagName !== `production/${process.env.VERSION}`) {
+              core.setFailed(`expected tag production/<version>, got ${tagName}`)
+              return
+            }
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100
+            })
+            const release = releases.find(r => r.tag_name === tagName)
+            if (!release) {
+              core.setFailed(`no release found for ${tagName}`)
+              return
+            }
+            core.setOutput('release_id', String(release.id))
+            console.log(`Releasing ${tagName} (release id ${release.id})`)
+
+  build-tauri:
+    needs: release-please
+    if: needs.release-please.outputs.released == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    with:
+      environment: production
+      release_id: ${{ needs.release-please.outputs.release_id }}
+      tag_name: ${{ needs.release-please.outputs.tag_name }}
+    secrets: inherit
+
+  publish-release:
+    needs: [release-please, build-tauri]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: trigger r2 upload
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RELEASE_ID: ${{ needs.release-please.outputs.release_id }}
+          REF: ${{ github.ref }}
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'upload-to-r2.yml',
+              ref: process.env.REF,
+              inputs: { release_id: process.env.RELEASE_ID }
+            })
+            console.log(`Triggered r2 upload for release ${process.env.RELEASE_ID}`)

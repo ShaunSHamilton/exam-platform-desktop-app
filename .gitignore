@@ -1,0 +1,40 @@
+# Rust
+target/
+
+# Node / Bun
+node_modules/
+*.tsbuildinfo
+.tanstack/
+
+# Build output
+dist/
+backend/gen/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+embedded.provisionprofile
+*.p12
+*.pem
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test / coverage
+coverage/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+
+# Claude Code local settings
+.claude/settings.local.json
