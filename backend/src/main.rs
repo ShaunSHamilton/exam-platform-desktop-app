@@ -4,6 +4,10 @@
 use std::process::ExitCode;
 
 use runtime::{Exit, Telemetry, telemetry::DEFAULT_TRACES_SAMPLE_RATE};
+use tauri::Manager;
+use tauri_plugin_deep_link::DeepLinkExt;
+
+mod attempt;
 
 fn main() -> ExitCode {
     let telemetry = match env!("ENVIRONMENT").parse().and_then(|environment| {
@@ -21,7 +25,37 @@ fn main() -> ExitCode {
     };
     let _sentry = runtime::telemetry::init(runtime::release!(), &telemetry);
 
-    let app = match tauri::Builder::default().build(tauri::generate_context!()) {
+    let app = match tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            attempt::open_web_app,
+            attempt::view,
+            attempt::start,
+            attempt::submit
+        ])
+        .setup(|app| {
+            app.manage(attempt::Desktop::new()?);
+            #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+            if let Err(err) = app.deep_link().register_all() {
+                tracing::warn!(%err, "could not register desktop links");
+            }
+            let handle = app.handle().clone();
+            app.deep_link()
+                .on_open_url(move |event| attempt::open(&handle, event.urls()));
+            if let Some(urls) = app.deep_link().get_current()? {
+                attempt::open(app.handle(), urls);
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+    {
         Ok(app) => app,
         Err(err) => {
             tracing::error!(%err, "failed to build Tauri application");
@@ -30,6 +64,10 @@ fn main() -> ExitCode {
     };
 
     // `run_return`, not `run`: `run` exits the process itself, skipping the Sentry guard's flush. Tauri's own exit code passes through.
-    let code = app.run_return(|_, _| {});
+    let code = app.run_return(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            tauri::async_runtime::block_on(app.state::<attempt::Desktop>().quit());
+        }
+    });
     ExitCode::from(u8::try_from(code).unwrap_or(Exit::Failure.code()))
 }

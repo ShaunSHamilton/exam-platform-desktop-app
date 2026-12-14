@@ -1,4 +1,5 @@
-import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
+import { createRootRoute, Outlet } from "@tanstack/react-router";
+import { AttemptProvider } from "../attempt";
 
 export const Route = createRootRoute({
   component: RootLayout,
@@ -6,16 +7,10 @@ export const Route = createRootRoute({
 
 function RootLayout() {
   return (
-    <>
-      <nav aria-label="Main navigation">
-        <Link to="/" activeOptions={{ exact: true }}>
-          Home
-        </Link>{" "}
-        <Link to="/exam">Take Practice Exam</Link>
-      </nav>
-      <main>
+    <main>
+      <AttemptProvider>
         <Outlet />
-      </main>
-    </>
+      </AttemptProvider>
+    </main>
   );
 }

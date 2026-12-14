@@ -1,3 +1,3 @@
-export function MultipleChoice() {
-  return <h2>MCQ</h2>;
+export function MultipleChoice({ prompt }: { prompt: string }) {
+  return <h1>{prompt}</h1>;
 }

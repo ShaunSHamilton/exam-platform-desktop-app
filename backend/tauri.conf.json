@@ -21,6 +21,11 @@
       "csp": null
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["fcc-exam-platform"] }
+    }
+  },
   "bundle": {
     "active": true,
     "category": "Education",

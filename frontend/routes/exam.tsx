@@ -1,10 +1,20 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { useAttempt } from "../attempt";
+import { MultipleChoice } from "../components/question-kinds/multiple-choice";
 
-// TODO: Might add `/exam/asd123/question/qwe123` so question is its own page
 export const Route = createFileRoute("/exam")({
   component: ExamPage,
 });
 
 function ExamPage() {
-  return <h1>Exam</h1>;
+  const { view, busy, run } = useAttempt();
+  if (view.page !== "exam") return <Navigate to="/" replace />;
+  return (
+    <>
+      <MultipleChoice prompt={view.prompt} />
+      <button disabled={busy} onClick={() => run("submit")}>
+        Submit Exam
+      </button>
+    </>
+  );
 }

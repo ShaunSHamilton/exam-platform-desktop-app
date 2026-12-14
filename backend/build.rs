@@ -4,7 +4,7 @@
 //! values without a file.
 use std::{collections::HashMap, env};
 
-const KEYS: [&str; 2] = ["ENVIRONMENT", "SENTRY_DSN"];
+const KEYS: [&str; 3] = ["ENVIRONMENT", "SENTRY_DSN", "AUTH_API_URL"];
 const DEFAULT_ENVIRONMENT: &str = "production";
 const ENVIRONMENTS: [&str; 3] = ["development", "staging", "production"];
 
@@ -36,6 +36,31 @@ fn main() {
         "SENTRY_DSN is required when ENVIRONMENT={environment}"
     );
 
+    let (api, web) = match environment.as_str() {
+        "development" => ("http://127.0.0.1:13001", "http://127.0.0.1:13003"),
+        "staging" => (
+            "https://auth-api.freecodecamp.dev",
+            "https://exam-platform.freecodecamp.dev",
+        ),
+        "production" => (
+            "https://auth-api.freecodecamp.org",
+            "https://exam-platform.freecodecamp.org",
+        ),
+        _ => unreachable!(),
+    };
+    let auth_api = get("AUTH_API_URL").unwrap_or_else(|| {
+        assert!(
+            environment == "development",
+            "AUTH_API_URL is required when ENVIRONMENT={environment}"
+        );
+        api.to_owned()
+    });
+    assert!(
+        environment == "development" || auth_api == api,
+        "AUTH_API_URL does not match ENVIRONMENT"
+    );
+    println!("cargo:rustc-env=AUTH_API_URL={auth_api}");
+    println!("cargo:rustc-env=WEB_APP_URL={web}");
     println!("cargo:rustc-env=ENVIRONMENT={environment}");
     println!("cargo:rustc-env=SENTRY_DSN={sentry_dsn}");
 

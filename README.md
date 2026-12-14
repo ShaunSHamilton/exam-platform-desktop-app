@@ -38,18 +38,23 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked
 cargo test --workspace --locked
 bun tauri icon public/logo.svg -o backend/icons
+reg.exe delete 'HKCU\Software\Classes\fcc-exam-platform' /f # remove deep-link windows->linux passthrough
 ```
 
 ## Environment Variables
 
 All except `RUST_LOG` are read at build time: the process environment first, then `.env`. The app runs on candidate machines, so there is no deployment environment to read at runtime.
 
-| Name           | Required                         | Default                                 | Where Set                   | Description                                                                     |
-| -------------- | -------------------------------- | --------------------------------------- | --------------------------- | ------------------------------------------------------------------------------- |
-| `ENVIRONMENT`  | no                               | `production`                            | Process environment, `.env` | `development`, `staging` or `production`. Read by `build.rs` and Vite.          |
-| `SENTRY_DSN`   | unless `ENVIRONMENT=development` | empty                                   | Process environment, `.env` | Sentry project DSN, baked in with `env!`. Empty disables Sentry in development. |
-| `AUTH_API_URL` | unless `ENVIRONMENT=development` | `http://127.0.0.1:13001` in development | Process environment, `.env` | Auth API origin, baked into the frontend by Vite. Build fails if missing.       |
-| `RUST_LOG`     | no                               | `info`                                  | Process environment         | Read at runtime. Filters what reaches stdout (development) and Sentry.          |
+| Name           | Required                         | Default                                 | Where Set                   | Description                                                                      |
+| -------------- | -------------------------------- | --------------------------------------- | --------------------------- | -------------------------------------------------------------------------------- |
+| `ENVIRONMENT`  | no                               | `production`                            | Process environment, `.env` | `development`, `staging` or `production`. Read by `build.rs` and Vite.           |
+| `SENTRY_DSN`   | unless `ENVIRONMENT=development` | empty                                   | Process environment, `.env` | Sentry project DSN, baked in with `env!`. Empty disables Sentry in development.  |
+| `AUTH_API_URL` | unless `ENVIRONMENT=development` | `http://127.0.0.1:13001` in development | Process environment, `.env` | Auth API origin, baked into the native app by `build.rs`. Must match deployment. |
+| `RUST_LOG`     | no                               | `info`                                  | Process environment         | Read at runtime. Filters what reaches stdout (development) and Sentry.           |
+
+The web app opens `fcc-exam-platform://<auth-api-host>/connect?code=<one-time-code>`. The native app validates the host against its build configuration and exchanges the code only at its configured API. The browser button opens `http://127.0.0.1:13003` in development, `https://exam-platform.freecodecamp.dev` in staging, or `https://exam-platform.freecodecamp.org` in production.
+
+For local testing, run `bun run dev seed cdb` and `bun run dev wapp` in the Exam Platform repository. Launch the desktop app once to register the protocol on Linux or Windows, then register for the sample exam in a browser on the same OS. On macOS, install the app bundle to register the scheme.
 
 ## Releases
 

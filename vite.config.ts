@@ -14,14 +14,6 @@ export default defineConfig(({ mode }) => {
       `ENVIRONMENT must be one of [${ENVIRONMENTS.join(",")}], found ${environment}.`,
     );
   }
-  const authApiUrl =
-    env.AUTH_API_URL ||
-    (environment === "development" ? "http://127.0.0.1:13001" : "");
-  if (!authApiUrl) {
-    throw new Error(
-      `AUTH_API_URL is required when ENVIRONMENT=${environment}.`,
-    );
-  }
 
   return {
     plugins: [
@@ -47,7 +39,6 @@ export default defineConfig(({ mode }) => {
     define: {
       __APP_VERSION__: JSON.stringify(env.npm_package_version),
       __ENVIRONMENT__: JSON.stringify(environment),
-      __AUTH_API_URL__: JSON.stringify(authApiUrl),
     },
   };
 });
