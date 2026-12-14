@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev --config backend/tauri.dev.conf.json",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "windows": "./scripts/WindowsEnv.ps1"
   },
   "dependencies": {
     "@tanstack/react-query": "5.104.1",

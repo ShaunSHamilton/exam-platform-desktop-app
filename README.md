@@ -43,6 +43,13 @@ reg.exe delete 'HKCU\Software\Classes\fcc-exam-platform' /f # remove deep-link w
 
 ## Environment Variables
 
+On Windows (PowerShell), load `.env` into the process environment before running a command:
+
+```powershell
+.\scripts\WindowsEnv.ps1 -Command "bun run tauri:build"
+.\scripts\WindowsEnv.ps1 -EnvPath .env.staging -Command "cargo build --workspace"
+```
+
 All except `RUST_LOG` are read at build time: the process environment first, then `.env`. The app runs on candidate machines, so there is no deployment environment to read at runtime.
 
 | Name           | Required                         | Default                                 | Where Set                   | Description                                                                      |
