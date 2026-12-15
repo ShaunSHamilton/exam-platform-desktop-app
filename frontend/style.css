@@ -1,10 +1,81 @@
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#fff, #0a0a23);
+  --foreground: light-dark(#0a0a23, #fff);
+  --muted: light-dark(#edf2f7, rgb(255 255 255 / 16%));
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
-  background: #f5f6f7;
-  color: #0a0a23;
+  background: var(--background);
+  color: var(--foreground);
   font:
     1.125rem/1.5 system-ui,
     sans-serif;
+}
+
+.menu-button {
+  position: absolute;
+  inset: 1rem 1rem auto auto;
+}
+
+dialog {
+  box-sizing: border-box;
+  margin: 0 0 0 auto;
+  width: min(20rem, 100%);
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  padding: 1rem 1.5rem;
+  border: none;
+  background: light-dark(#fff, #1b1b32);
+  color: inherit;
+  font-size: 1rem;
+  box-shadow: 0 10px 25px rgb(0 0 0 / 20%);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+
+dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.5rem;
+}
+
+dialog h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+dialog fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+dialog legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+dialog label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
 }
 
 main {
@@ -12,7 +83,7 @@ main {
   min-height: 100vh;
   max-width: 48rem;
   margin-inline: auto;
-  padding: 2rem;
+  padding: 4rem 2rem;
   display: grid;
   place-content: center;
   justify-items: center;
@@ -27,21 +98,49 @@ h1 {
 }
 
 button {
-  border: 2px solid #0a0a23;
-  background: #0a0a23;
-  color: white;
-  padding: 0.75rem 1.5rem;
+  border: none;
+  border-radius: 0.375rem;
+  background: var(--muted);
+  color: inherit;
+  min-height: 2.5rem;
+  padding: 0 1rem;
   font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
+  transition: background-color 0.2s;
 }
 
-button:hover,
+main button:enabled:hover {
+  background: light-dark(#e2e8f0, rgb(255 255 255 / 24%));
+}
+
+main button:enabled:active {
+  background: light-dark(#cbd5e0, rgb(255 255 255 / 32%));
+}
+
+.menu-button,
+dialog button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  width: 2.5rem;
+  padding: 0;
+}
+
+.menu-button:hover,
+dialog button:hover,
+dialog label:hover {
+  background: var(--muted);
+}
+
 button:focus-visible {
-  color: #0a0a23;
-  background: #ffbf00;
+  outline: 2px solid light-dark(#3182ce, #90cdf4);
+  outline-offset: 2px;
 }
 
 button:disabled {
-  opacity: 0.6;
-  cursor: wait;
+  opacity: 0.4;
+  cursor: not-allowed;
 }
