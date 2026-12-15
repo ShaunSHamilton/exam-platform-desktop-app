@@ -1,6 +1,6 @@
 # Exam Platform Desktop App
 
-The desktop app (dApp) candidates take freeCodeCamp exams on. It shows exam content to the candidate and observes the station. It is part of the [Exam Platform](https://github.com/freeCodeCamp/exam-platform), and talks only to that repo's Auth API (aAPI).
+The desktop app (dApp) candidates take freeCodeCamp exams on. It shows exam content to the candidate and observes the station. It is part of the Exam Platform.
 
 |             |                                                                              |
 | ----------- | ---------------------------------------------------------------------------- |
@@ -27,7 +27,7 @@ bun run tauri:dev     # Vite + Tauri, with backend/tauri.dev.conf.json
 bun run tauri:build   # release bundle
 ```
 
-In development, the app expects aAPI at `http://127.0.0.1:13001`. To run aAPI, see the [Exam Platform](https://github.com/freeCodeCamp/exam-platform) repo.
+In development, the app expects aAPI at `http://127.0.0.1:13001`.
 
 Other commands:
 
@@ -102,4 +102,4 @@ bun run tauri:build --no-sign --config '{ "bundle": { "createUpdaterArtifacts": 
 ---
 
 Pubkey: plugins.updater.pubkey in tauri.conf.json is a placeholder. With it, a found update fails signature check at install and shows the install error.
-R2 host: Set https://exam-platform-downloads.freecodecamp.org in DOWNLOADS in update.rs. 
+R2 host: Set https://exam-platform-downloads.freecodecamp.org in DOWNLOADS in update.rs.
