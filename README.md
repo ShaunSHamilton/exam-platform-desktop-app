@@ -74,6 +74,8 @@ For local testing, run `bun run dev seed cdb` and `bun run dev wapp` in the Exam
 | `publish.yml`        | manual                      | `staging` or `development` release candidate `<env>/<version>-rc.<n>`, signed build, R2 upload |
 | `upload-to-r2.yml`   | dispatched by the above     | Syncs the release to R2 under `<env>/`, then publishes the draft release                       |
 
+dApp requires the latest release for its environment on open, before redeeming a launch code, and before starting an attempt. It reads `https://exam-platform-downloads.freecodecamp.org/<env>/latest.json`, falling back to the newest `<env>/` release in GitHub. `plugins.updater.pubkey` in `backend/tauri.conf.json` must be the public key for `TAURI_SIGNING_PRIVATE_KEY`.
+
 `AUTH_API_URL` is set by `build.yml` from the environment: `https://auth-api.freecodecamp.dev` (staging), `https://auth-api.freecodecamp.org` (production).
 
 Repository secrets:
@@ -96,3 +98,8 @@ Repository variables: `SENTRY_ORG`, `SENTRY_PROJECT`.
 ```bash
 bun run tauri:build --no-sign --config '{ "bundle": { "createUpdaterArtifacts": false, "macOS": { "files": null } } }'
 ```
+
+---
+
+Pubkey: plugins.updater.pubkey in tauri.conf.json is a placeholder. With it, a found update fails signature check at install and shows the install error.
+R2 host: Set https://exam-platform-downloads.freecodecamp.org in DOWNLOADS in update.rs. 

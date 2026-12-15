@@ -8,6 +8,7 @@ use tauri::Manager;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 mod attempt;
+mod update;
 
 fn main() -> ExitCode {
     let telemetry = match env!("ENVIRONMENT").parse().and_then(|environment| {
@@ -34,14 +35,19 @@ fn main() -> ExitCode {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             attempt::open_web_app,
             attempt::view,
             attempt::start,
-            attempt::submit
+            attempt::submit,
+            update::update_status,
+            update::check_update,
+            update::install_update
         ])
         .setup(|app| {
             app.manage(attempt::Desktop::new()?);
+            app.manage(update::Updates::new()?);
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if let Err(err) = app.deep_link().register_all() {
                 tracing::warn!(%err, "could not register desktop links");
@@ -49,8 +55,9 @@ fn main() -> ExitCode {
             let handle = app.handle().clone();
             app.deep_link()
                 .on_open_url(move |event| attempt::open(&handle, event.urls()));
-            if let Some(urls) = app.deep_link().get_current()? {
-                attempt::open(app.handle(), urls);
+            match app.deep_link().get_current()? {
+                Some(urls) if !urls.is_empty() => attempt::open(app.handle(), urls),
+                _ => update::spawn_check(app.handle()),
             }
             Ok(())
         })

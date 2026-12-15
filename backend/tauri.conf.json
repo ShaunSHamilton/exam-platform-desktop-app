@@ -24,6 +24,9 @@
   "plugins": {
     "deep-link": {
       "desktop": { "schemes": ["fcc-exam-platform"] }
+    },
+    "updater": {
+      "pubkey": "REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY"
     }
   },
   "bundle": {

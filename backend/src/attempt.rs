@@ -6,6 +6,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 
+use crate::update::Updates;
+
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
 
@@ -16,8 +18,10 @@ struct Credentials {
 }
 
 #[derive(Deserialize)]
-struct Question {
+struct Started {
     prompt: String,
+    #[serde(flatten)]
+    credentials: Credentials,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -39,6 +43,25 @@ struct Attempt {
     token: Option<String>,
     view: View,
     expiry: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl Attempt {
+    fn new(app: &AppHandle, credentials: Credentials, view: View) -> Self {
+        let handle = app.clone();
+        let expiry = tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(credentials.expires_in)).await;
+            let desktop = handle.state::<Desktop>();
+            let mut attempt = desktop.attempt.lock().await;
+            attempt.token = None;
+            attempt.view = View::Error { message: INVALID };
+            let _ = handle.emit("attempt-changed", ());
+        });
+        Self {
+            token: Some(credentials.token),
+            view,
+            expiry: Some(expiry),
+        }
+    }
 }
 
 impl Drop for Attempt {
@@ -132,26 +155,15 @@ pub fn open(app: &AppHandle, urls: Vec<Url>) {
     tauri::async_runtime::spawn(async move {
         let desktop = app.state::<Desktop>();
         let mut attempt = desktop.attempt.lock().await;
-        if matches!(attempt.view, View::Exam { .. }) {
+        if matches!(attempt.view, View::Exam { .. })
+            || app.state::<Updates>().require(&app).await.is_err()
+        {
             return;
         }
         match desktop.redeem(&url).await {
             Ok(credentials) => {
                 let previous = attempt.token.take();
-                let handle = app.clone();
-                let expiry = tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(credentials.expires_in)).await;
-                    let desktop = handle.state::<Desktop>();
-                    let mut attempt = desktop.attempt.lock().await;
-                    attempt.token = None;
-                    attempt.view = View::Error { message: INVALID };
-                    let _ = handle.emit("attempt-changed", ());
-                });
-                *attempt = Attempt {
-                    token: Some(credentials.token),
-                    view: View::Ready,
-                    expiry: Some(expiry),
-                };
+                *attempt = Attempt::new(&app, credentials, View::Ready);
                 drop(attempt);
                 if let Some(token) = previous {
                     let _ = desktop.post("quit", &token).await;
@@ -177,17 +189,26 @@ pub async fn view(desktop: State<'_, Desktop>) -> Result<View, ()> {
 }
 
 #[tauri::command]
-pub async fn start(desktop: State<'_, Desktop>) -> Result<(), &'static str> {
+pub async fn start(
+    app: AppHandle,
+    desktop: State<'_, Desktop>,
+    updates: State<'_, Updates>,
+) -> Result<(), &'static str> {
     let mut attempt = desktop.attempt.lock().await;
+    updates.require(&app).await?;
     let token = attempt.token.as_deref().ok_or(INVALID)?;
     let result = desktop.post("start", token).await;
     if matches!(result, Err(INVALID)) {
         *attempt = Attempt::default();
     }
-    let question: Question = result?.json().await.map_err(|_| UNAVAILABLE)?;
-    attempt.view = View::Exam {
-        prompt: question.prompt,
-    };
+    let started: Started = result?.json().await.map_err(|_| UNAVAILABLE)?;
+    *attempt = Attempt::new(
+        &app,
+        started.credentials,
+        View::Exam {
+            prompt: started.prompt,
+        },
+    );
     Ok(())
 }
 

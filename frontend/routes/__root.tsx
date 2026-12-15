@@ -1,5 +1,6 @@
 import { createRootRoute, Outlet } from "@tanstack/react-router";
 import { AttemptProvider } from "../attempt";
+import { UpdateGate } from "../update";
 
 export const Route = createRootRoute({
   component: RootLayout,
@@ -8,9 +9,11 @@ export const Route = createRootRoute({
 function RootLayout() {
   return (
     <main>
-      <AttemptProvider>
-        <Outlet />
-      </AttemptProvider>
+      <UpdateGate>
+        <AttemptProvider>
+          <Outlet />
+        </AttemptProvider>
+      </UpdateGate>
     </main>
   );
 }
