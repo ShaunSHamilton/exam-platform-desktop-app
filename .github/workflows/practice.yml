@@ -26,11 +26,11 @@ jobs:
             runner: windows-latest
             args: --bundles nsis
             artifact: target/debug/bundle/nsis/*.exe
-          - name: macos-universal
-            runner: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --bundles dmg --target universal-apple-darwin
-            artifact: target/universal-apple-darwin/debug/bundle/dmg/*.dmg
+          - name: macos-arm64
+            runner: macos-15
+            targets: aarch64-apple-darwin
+            args: --bundles dmg --target aarch64-apple-darwin
+            artifact: target/aarch64-apple-darwin/debug/bundle/dmg/*.dmg
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
