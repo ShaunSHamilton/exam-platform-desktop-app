@@ -1,0 +1,15 @@
+{
+  "id": "writing",
+  "prompt": "Describe your favourite place to read.",
+  "language": "en",
+  "sources": [
+    {
+      "text": "What makes it a good place to concentrate?"
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 40,
+    "maxWords": 60
+  }
+}

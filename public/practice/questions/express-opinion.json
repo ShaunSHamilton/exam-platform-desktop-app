@@ -1,0 +1,19 @@
+{
+  "id": "express-opinion",
+  "prompt": "Is it better to travel alone or with friends?",
+  "language": "en",
+  "sources": [
+    {
+      "text": "Explain your choice."
+    }
+  ],
+  "task": {
+    "kind": "speak",
+    "turns": [
+      {
+        "answerSeconds": 30,
+        "preparationSeconds": 5
+      }
+    ]
+  }
+}

@@ -24,6 +24,7 @@ npm-debug.log*
 
 # Test / coverage
 coverage/
+.agents/images/
 
 # OS
 .DS_Store

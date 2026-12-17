@@ -1,0 +1,16 @@
+{
+  "id": "expand-the-notes",
+  "prompt": "Turn the notes into a short message.",
+  "language": "en",
+  "sources": [
+    {
+      "title": "To the team",
+      "text": "Picnic moved to Sunday / rain on Saturday\nMeet by lake at noon / bring something to share"
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 25,
+    "maxWords": 45
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "argument-evaluation",
+  "prompt": "Do you find this argument convincing?",
+  "language": "en",
+  "sources": [
+    {
+      "text": "“A new road will solve traffic problems because more cars will be able to travel at the same time.”"
+    }
+  ],
+  "task": {
+    "kind": "speak",
+    "turns": [
+      {
+        "answerSeconds": 40,
+        "preparationSeconds": 5
+      }
+    ]
+  }
+}

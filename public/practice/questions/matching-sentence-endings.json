@@ -1,0 +1,29 @@
+{
+  "id": "matching-sentence-endings",
+  "prompt": "Match the sentence halves.",
+  "language": "en",
+  "sources": [
+    {
+      "text": "On Fridays, the museum shuts at three. The gardens are open every day until sunset, and lunch is available in the café from noon."
+    }
+  ],
+  "task": {
+    "kind": "match",
+    "rows": [
+      {
+        "label": "The museum closes early"
+      },
+      {
+        "label": "The gardens stay open"
+      },
+      {
+        "label": "The café serves lunch"
+      }
+    ],
+    "options": [
+      "until sunset.",
+      "on Fridays.",
+      "from noon."
+    ]
+  }
+}

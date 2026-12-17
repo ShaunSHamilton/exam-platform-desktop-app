@@ -1,0 +1,26 @@
+{
+  "id": "dictation",
+  "prompt": "Write each sentence you hear.",
+  "language": "en",
+  "task": {
+    "kind": "fields",
+    "fields": [
+      {
+        "label": "Sentence 1",
+        "multiline": true,
+        "audio": {
+          "src": "/practice/audio/rain.mp3",
+          "plays": 2
+        }
+      },
+      {
+        "label": "Sentence 2",
+        "multiline": true,
+        "audio": {
+          "src": "/practice/audio/jacket.mp3",
+          "plays": 2
+        }
+      }
+    ]
+  }
+}

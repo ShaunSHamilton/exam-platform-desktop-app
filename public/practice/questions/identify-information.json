@@ -1,0 +1,41 @@
+{
+  "id": "identify-information",
+  "prompt": "Does each statement agree with the notice?",
+  "language": "en",
+  "sources": [
+    {
+      "title": "City cycling club",
+      "text": "We leave the square at nine every Sunday. Joining is free, and beginners are welcome. Our next ride follows the river."
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "style": "tiles",
+    "rows": [
+      {
+        "label": "The club meets every week.",
+        "options": [
+          "True",
+          "False",
+          "Not given"
+        ]
+      },
+      {
+        "label": "New members must pay.",
+        "options": [
+          "True",
+          "False",
+          "Not given"
+        ]
+      },
+      {
+        "label": "Helmets are provided.",
+        "options": [
+          "True",
+          "False",
+          "Not given"
+        ]
+      }
+    ]
+  }
+}

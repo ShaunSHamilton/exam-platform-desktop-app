@@ -1,0 +1,39 @@
+{
+  "id": "vocabulary-recognition",
+  "prompt": "Which of these are English words?",
+  "language": "en",
+  "task": {
+    "kind": "choice",
+    "style": "tiles",
+    "rows": [
+      {
+        "label": "journey",
+        "options": [
+          "Real word",
+          "Not a word"
+        ]
+      },
+      {
+        "label": "flintery",
+        "options": [
+          "Real word",
+          "Not a word"
+        ]
+      },
+      {
+        "label": "borrow",
+        "options": [
+          "Real word",
+          "Not a word"
+        ]
+      },
+      {
+        "label": "peldish",
+        "options": [
+          "Real word",
+          "Not a word"
+        ]
+      }
+    ]
+  }
+}

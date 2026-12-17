@@ -1,0 +1,23 @@
+{
+  "id": "speaking",
+  "prompt": "Talk about a skill you learned recently.",
+  "language": "en",
+  "sources": [
+    {
+      "points": [
+        "What did you learn?",
+        "Who helped you?",
+        "What was difficult?"
+      ]
+    }
+  ],
+  "task": {
+    "kind": "speak",
+    "turns": [
+      {
+        "targetSeconds": 30,
+        "preparationSeconds": 5
+      }
+    ]
+  }
+}

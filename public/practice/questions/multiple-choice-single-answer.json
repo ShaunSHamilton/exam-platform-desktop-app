@@ -1,0 +1,25 @@
+{
+  "id": "multiple-choice-single-answer",
+  "prompt": "Why did the library change its hours?",
+  "language": "en",
+  "sources": [
+    {
+      "title": "A later closing time",
+      "text": "For years, the town library closed at five. Students who travelled home by bus had little time to use the study rooms.\n\nAfter a trial last term, the library now stays open until eight on weekdays. The extra hours are especially popular during exams."
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "",
+        "options": [
+          "To make room for more books",
+          "To give students a quiet place to study",
+          "To offer classes before school",
+          "To train new volunteers"
+        ]
+      }
+    ]
+  }
+}

@@ -1,13 +1,14 @@
 import { createRootRoute, Outlet } from "@tanstack/react-router";
-import { useRef } from "react";
-import { AttemptProvider } from "../attempt";
+import { useEffect, useRef, useState } from "react";
+import { AttemptProvider, useAttempt } from "../attempt";
+import { Practice } from "../practice/practice";
 import { UpdateGate } from "../update";
 
 export const Route = createRootRoute({
   component: RootLayout,
 });
 
-function SettingsMenu() {
+function SettingsMenu({ practice }: { practice?: () => void }) {
   const drawer = useRef<HTMLDialogElement>(null);
 
   return (
@@ -22,7 +23,7 @@ function SettingsMenu() {
           <path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" strokeWidth="2" />
         </svg>
       </button>
-      <dialog ref={drawer} aria-labelledby="settings-title" closedby="any">
+      <dialog className="settings" ref={drawer} aria-labelledby="settings-title" closedby="any">
         <header>
           <h2 id="settings-title">Settings</h2>
           <button aria-label="Close settings" onClick={() => drawer.current?.close()}>
@@ -49,22 +50,45 @@ function SettingsMenu() {
             </label>
           ))}
         </fieldset>
+        {practice && (
+          <button
+            className="practice-link"
+            onClick={() => {
+              drawer.current?.close();
+              practice();
+            }}
+          >
+            Practice exam
+          </button>
+        )}
       </dialog>
+    </>
+  );
+}
+
+function Screen() {
+  const { view } = useAttempt();
+  const [practice, setPractice] = useState(false);
+  const home = view.page === "home";
+  useEffect(() => {
+    if (!home) setPractice(false);
+  }, [home]);
+  return (
+    <>
+      <SettingsMenu practice={home && !practice ? () => setPractice(true) : undefined} />
+      {home && practice ? <Practice onExit={() => setPractice(false)} /> : <Outlet />}
     </>
   );
 }
 
 function RootLayout() {
   return (
-    <>
-      <SettingsMenu />
-      <main>
-        <UpdateGate>
-          <AttemptProvider>
-            <Outlet />
-          </AttemptProvider>
-        </UpdateGate>
-      </main>
-    </>
+    <main>
+      <UpdateGate>
+        <AttemptProvider>
+          <Screen />
+        </AttemptProvider>
+      </UpdateGate>
+    </main>
   );
 }

@@ -1,0 +1,34 @@
+{
+  "id": "drag-to-complete",
+  "prompt": "Complete the passage using the word bank.",
+  "language": "en",
+  "task": {
+    "kind": "gaps",
+    "lines": [
+      {
+        "text": "We packed a ___ for the walk, then followed the ___ to the lake.",
+        "gaps": [
+          {
+            "options": [
+              "path",
+              "picnic",
+              "roof"
+            ]
+          },
+          {
+            "options": [
+              "path",
+              "picnic",
+              "roof"
+            ]
+          }
+        ]
+      }
+    ],
+    "wordBank": [
+      "path",
+      "picnic",
+      "roof"
+    ]
+  }
+}

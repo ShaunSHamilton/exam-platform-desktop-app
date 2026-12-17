@@ -1,0 +1,26 @@
+{
+  "id": "listening",
+  "prompt": "Where will the friends meet?",
+  "language": "en",
+  "sources": [
+    {
+      "audio": {
+        "src": "/practice/audio/meeting.mp3",
+        "plays": 2
+      }
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "",
+        "options": [
+          "At the cinema",
+          "At the café",
+          "At the station"
+        ]
+      }
+    ]
+  }
+}

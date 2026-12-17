@@ -1,0 +1,35 @@
+{
+  "id": "listen-and-choose-picture",
+  "prompt": "Which place is the speaker describing?",
+  "language": "en",
+  "sources": [
+    {
+      "audio": {
+        "src": "/practice/audio/place.mp3",
+        "plays": 2
+      }
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "",
+        "options": [
+          {
+            "src": "/practice/images/park.svg",
+            "alt": "A pond, a bench and trees in a park."
+          },
+          {
+            "src": "/practice/images/station.svg",
+            "alt": "A railway station with a train on the platform."
+          },
+          {
+            "src": "/practice/images/library.svg",
+            "alt": "A blue library with a clock above the entrance, a bicycle and trees."
+          }
+        ]
+      }
+    ]
+  }
+}

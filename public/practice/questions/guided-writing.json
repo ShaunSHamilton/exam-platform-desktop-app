@@ -1,0 +1,20 @@
+{
+  "id": "guided-writing",
+  "prompt": "Write a review of a recent trip.",
+  "language": "en",
+  "sources": [
+    {
+      "title": "Include",
+      "points": [
+        "Where you went",
+        "What surprised you",
+        "Whether you would go back"
+      ]
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 50,
+    "maxWords": 75
+  }
+}

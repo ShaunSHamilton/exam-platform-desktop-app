@@ -1,0 +1,29 @@
+{
+  "id": "choose-the-correct-option",
+  "prompt": "Choose the correct word in each sentence.",
+  "language": "en",
+  "task": {
+    "kind": "choice",
+    "style": "inline",
+    "rows": [
+      {
+        "label": "",
+        "before": "There",
+        "options": [
+          "is",
+          "are"
+        ],
+        "after": "two cups on the table."
+      },
+      {
+        "label": "",
+        "before": "I",
+        "options": [
+          "go",
+          "went"
+        ],
+        "after": "there yesterday."
+      }
+    ]
+  }
+}

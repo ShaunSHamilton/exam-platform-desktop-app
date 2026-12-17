@@ -1,0 +1,34 @@
+{
+  "id": "listen-and-respond",
+  "prompt": "Choose a reply for each turn.",
+  "language": "en",
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "At the counter",
+        "audio": {
+          "src": "/practice/audio/counter.mp3",
+          "plays": 2
+        },
+        "options": [
+          "A cup of tea, please.",
+          "Yes, it is.",
+          "In ten minutes."
+        ]
+      },
+      {
+        "label": "At the table",
+        "audio": {
+          "src": "/practice/audio/milk.mp3",
+          "plays": 2
+        },
+        "options": [
+          "It’s very late.",
+          "No, thank you.",
+          "At the station."
+        ]
+      }
+    ]
+  }
+}

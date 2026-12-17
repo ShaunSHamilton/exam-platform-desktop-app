@@ -1,0 +1,23 @@
+{
+  "id": "identify-idea",
+  "prompt": "What is the main idea?",
+  "language": "en",
+  "sources": [
+    {
+      "text": "Planting even a few flowers on a balcony can help bees. Together, small gardens form a chain of feeding stops across a city."
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "",
+        "options": [
+          "Balconies are hard to maintain.",
+          "Small gardens can help wildlife.",
+          "Bees need large parks to survive."
+        ]
+      }
+    ]
+  }
+}

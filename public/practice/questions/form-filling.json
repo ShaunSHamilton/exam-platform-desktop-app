@@ -1,0 +1,24 @@
+{
+  "id": "form-filling",
+  "prompt": "Complete the booking form for Sam.",
+  "language": "en",
+  "sources": [
+    {
+      "text": "Sam Patel wants to visit the gallery on Friday with two friends. They all need tickets."
+    }
+  ],
+  "task": {
+    "kind": "fields",
+    "fields": [
+      {
+        "label": "Full name"
+      },
+      {
+        "label": "Number of tickets"
+      },
+      {
+        "label": "Day of visit"
+      }
+    ]
+  }
+}

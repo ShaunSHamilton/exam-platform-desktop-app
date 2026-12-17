@@ -1,0 +1,16 @@
+{
+  "id": "answer-an-email",
+  "prompt": "Reply to Alex’s email.",
+  "language": "en",
+  "sources": [
+    {
+      "title": "Alex  ·  Saturday plans",
+      "text": "Hi! I’m visiting your town this Saturday. Where should we meet? Is there anything I should bring?\n\nSee you soon,\nAlex"
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 30,
+    "maxWords": 50
+  }
+}

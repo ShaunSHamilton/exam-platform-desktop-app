@@ -1,0 +1,14 @@
+{
+  "id": "ordering",
+  "prompt": "Put the events in order.",
+  "language": "en",
+  "task": {
+    "kind": "order",
+    "items": [
+      "She handed the letter to the clerk.",
+      "She wrote a letter to her friend.",
+      "She walked to the post office.",
+      "The clerk stamped the envelope."
+    ]
+  }
+}

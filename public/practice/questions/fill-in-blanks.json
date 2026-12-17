@@ -1,0 +1,34 @@
+{
+  "id": "fill-in-blanks",
+  "prompt": "Fill in each blank using the word bank.",
+  "language": "en",
+  "task": {
+    "kind": "gaps",
+    "lines": [
+      {
+        "text": "I have lived here ___ July.",
+        "gaps": [
+          {}
+        ]
+      },
+      {
+        "text": "We waited ___ an hour.",
+        "gaps": [
+          {}
+        ]
+      },
+      {
+        "text": "The shop is open ___ six.",
+        "gaps": [
+          {}
+        ]
+      }
+    ],
+    "wordBank": [
+      "for",
+      "until",
+      "since",
+      "while"
+    ]
+  }
+}

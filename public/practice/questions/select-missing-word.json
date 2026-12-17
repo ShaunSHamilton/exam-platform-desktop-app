@@ -1,0 +1,26 @@
+{
+  "id": "select-missing-word",
+  "prompt": "Which word completes the recording?",
+  "language": "en",
+  "sources": [
+    {
+      "audio": {
+        "src": "/practice/audio/missing.mp3",
+        "plays": 2
+      }
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "",
+        "options": [
+          "window",
+          "garden",
+          "wallet"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "listening-matching",
+  "prompt": "Match each speaker to a statement.",
+  "language": "en",
+  "task": {
+    "kind": "match",
+    "rows": [
+      {
+        "label": "Speaker 1",
+        "audio": {
+          "src": "/practice/audio/speaker-one.mp3",
+          "plays": 2
+        }
+      },
+      {
+        "label": "Speaker 2",
+        "audio": {
+          "src": "/practice/audio/speaker-two.mp3",
+          "plays": 2
+        }
+      }
+    ],
+    "options": [
+      "I ride a bike.",
+      "I travel by bus.",
+      "I go on foot."
+    ]
+  }
+}

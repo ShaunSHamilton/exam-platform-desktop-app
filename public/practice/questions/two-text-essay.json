@@ -1,0 +1,20 @@
+{
+  "id": "two-text-essay",
+  "prompt": "Compare both views and give your opinion.",
+  "language": "en",
+  "sources": [
+    {
+      "title": "A quiet space",
+      "text": "Libraries should keep their reading rooms silent. For some people, the library is the only quiet place they have."
+    },
+    {
+      "title": "A shared space",
+      "text": "Libraries should make room for discussion. Studying with others helps people understand new ideas."
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 80,
+    "maxWords": 120
+  }
+}

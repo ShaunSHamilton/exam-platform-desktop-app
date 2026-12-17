@@ -1,0 +1,26 @@
+{
+  "id": "highlight-correct-summary",
+  "prompt": "Choose the best summary.",
+  "language": "en",
+  "sources": [
+    {
+      "audio": {
+        "src": "/practice/audio/market.mp3",
+        "plays": 2
+      }
+    }
+  ],
+  "task": {
+    "kind": "choice",
+    "rows": [
+      {
+        "label": "",
+        "options": [
+          "The market is moving indoors because of the weather.",
+          "The market will close for the entire winter.",
+          "The market will open on a different day."
+        ]
+      }
+    ]
+  }
+}

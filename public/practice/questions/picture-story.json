@@ -1,0 +1,28 @@
+{
+  "id": "picture-story",
+  "prompt": "Write a story about these three places.",
+  "language": "en",
+  "sources": [
+    {
+      "images": [
+        {
+          "src": "/practice/images/station.svg",
+          "alt": "A railway station with a train on the platform."
+        },
+        {
+          "src": "/practice/images/library.svg",
+          "alt": "A blue library with a clock above the entrance, a bicycle and trees."
+        },
+        {
+          "src": "/practice/images/park.svg",
+          "alt": "A pond, a bench and trees in a park."
+        }
+      ]
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 50,
+    "maxWords": 80
+  }
+}

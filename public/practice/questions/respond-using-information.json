@@ -1,0 +1,33 @@
+{
+  "id": "respond-using-information",
+  "prompt": "Use the timetable to answer the questions.",
+  "language": "en",
+  "sources": [
+    {
+      "title": "Saturday workshop",
+      "text": "10:00   Welcome · Main hall\n10:30   Drawing · Studio\n12:00   Lunch · Café\n13:00   Painting · Garden"
+    }
+  ],
+  "task": {
+    "kind": "speak",
+    "readingSeconds": 10,
+    "turns": [
+      {
+        "audio": {
+          "src": "/practice/audio/start.mp3",
+          "plays": 2
+        },
+        "answerSeconds": 10,
+        "preparationSeconds": 2
+      },
+      {
+        "audio": {
+          "src": "/practice/audio/end.mp3",
+          "plays": 2
+        },
+        "answerSeconds": 10,
+        "preparationSeconds": 2
+      }
+    ]
+  }
+}

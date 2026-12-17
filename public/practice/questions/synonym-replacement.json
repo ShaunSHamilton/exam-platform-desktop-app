@@ -1,0 +1,26 @@
+{
+  "id": "synonym-replacement",
+  "prompt": "Replace the bold words using the word bank.",
+  "language": "en",
+  "sources": [
+    {
+      "points": [
+        "rush",
+        "small",
+        "heavy",
+        "slow"
+      ]
+    }
+  ],
+  "task": {
+    "kind": "fields",
+    "fields": [
+      {
+        "label": "The box was **tiny**."
+      },
+      {
+        "label": "We had to **hurry**."
+      }
+    ]
+  }
+}

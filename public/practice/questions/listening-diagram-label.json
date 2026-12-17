@@ -1,0 +1,33 @@
+{
+  "id": "listening-diagram-label",
+  "prompt": "Listen and label the buildings.",
+  "language": "en",
+  "sources": [
+    {
+      "images": [
+        {
+          "src": "/practice/images/map.svg",
+          "alt": "Map: 1 is north of the square, 2 to the west and 3 to the east."
+        }
+      ],
+      "audio": {
+        "src": "/practice/audio/map.mp3",
+        "plays": 2
+      }
+    }
+  ],
+  "task": {
+    "kind": "fields",
+    "fields": [
+      {
+        "label": "1"
+      },
+      {
+        "label": "2"
+      },
+      {
+        "label": "3"
+      }
+    ]
+  }
+}

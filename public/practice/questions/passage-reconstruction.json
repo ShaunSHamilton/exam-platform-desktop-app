@@ -1,0 +1,14 @@
+{
+  "id": "passage-reconstruction",
+  "prompt": "Read the passage, then retell it from memory.",
+  "language": "en",
+  "sources": [
+    {
+      "text": "Last spring, a storm knocked down a tree in our street. Instead of taking the wood away, a neighbour used it to build two benches for the park."
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "readSeconds": 20
+  }
+}

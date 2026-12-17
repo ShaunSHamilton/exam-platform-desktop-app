@@ -1,0 +1,39 @@
+{
+  "id": "categorize",
+  "prompt": "Choose a category for each word.",
+  "language": "en",
+  "task": {
+    "kind": "choice",
+    "style": "tiles",
+    "rows": [
+      {
+        "label": "Pear",
+        "options": [
+          "Fruit",
+          "Vegetable"
+        ]
+      },
+      {
+        "label": "Carrot",
+        "options": [
+          "Fruit",
+          "Vegetable"
+        ]
+      },
+      {
+        "label": "Onion",
+        "options": [
+          "Fruit",
+          "Vegetable"
+        ]
+      },
+      {
+        "label": "Peach",
+        "options": [
+          "Fruit",
+          "Vegetable"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+export type Section = { title: string; ids: string[] };
+export type Paper = {
+  title: string;
+  sections: Section[];
+  minutes: number;
+  finishLabel: string;
+  statuses?: Record<string, Completion>;
+  labels?: Record<string, string>;
+};
+export type Picture = { src: string; alt: string };
+export type Clip = { src: string; plays: number };
+export type Source = {
+  title?: string;
+  text?: string;
+  points?: string[];
+  images?: Picture[];
+  audio?: Clip;
+};
+
+export type Gap = { hint?: string; letters?: number; options?: string[] };
+export type Line = { text: string; gaps: Gap[]; original?: string };
+export type Field = { label: string; audio?: Clip; image?: Picture; multiline?: boolean };
+export type Choice = {
+  label: string;
+  audio?: Clip;
+  options: (string | Picture)[];
+  multiple?: boolean;
+  before?: string;
+  after?: string;
+};
+export type Turn = {
+  audio?: Clip;
+  preparationSeconds?: number;
+} & (
+  | { answerSeconds: number; targetSeconds?: never }
+  | { targetSeconds: number; answerSeconds?: never }
+);
+
+export type Task =
+  | { kind: "gaps"; lines: Line[]; wordBank?: string[] }
+  | { kind: "fields"; fields: Field[] }
+  | { kind: "choice"; rows: Choice[]; style?: "tiles" | "inline" | "strike" | "highlight" }
+  | { kind: "match"; rows: { label: string; audio?: Clip }[]; options: string[] }
+  | { kind: "order"; items: string[] }
+  | { kind: "write"; minWords?: number; maxWords?: number; readSeconds?: number }
+  | { kind: "speak"; turns: Turn[]; readingSeconds?: number };
+
+export type Question = {
+  id: string;
+  prompt: string;
+  language?: string;
+  sources?: Source[];
+  task: Task;
+};
+
+export type Answer =
+  | { kind: "text"; values: string[] }
+  | { kind: "choice"; choices: number[][] }
+  | { kind: "order"; order: number[] };
+
+export type Progress = {
+  answer?: Answer;
+  plays: Record<string, number>;
+  takes: ("recorded" | "passed")[];
+  readUntil?: number;
+};
+export type Delivery = { item: Question; progress: Progress };
+export type Completion = "empty" | "partial" | "answered";
+
+export function fieldCount(task: Extract<Task, { kind: "fields" | "gaps" | "write" }>) {
+  if (task.kind === "gaps") return task.lines.reduce((n, line) => n + line.gaps.length, 0);
+  return task.kind === "fields" ? task.fields.length : 1;
+}
+
+export function completion(task: Task, { answer, takes }: Progress): Completion {
+  if (task.kind === "speak") {
+    return count(takes.filter((t) => t === "recorded").length, task.turns.length);
+  }
+  if (!answer) return "empty";
+  if (task.kind === "order") return answer.kind === "order" ? "answered" : "empty";
+  const total = "rows" in task ? task.rows.length : fieldCount(task);
+  const filled =
+    answer.kind === "text"
+      ? answer.values.filter((v) => v.trim()).length
+      : answer.kind === "choice"
+        ? answer.choices.filter((v) => v.length).length
+        : 0;
+  return count(filled, total);
+}
+
+function count(filled: number, total: number): Completion {
+  return filled === 0 ? "empty" : filled === total ? "answered" : "partial";
+}

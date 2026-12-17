@@ -29,10 +29,17 @@ bun run tauri:build   # release bundle
 
 In development, the app expects aAPI at `http://127.0.0.1:13001`.
 
+### Practice exam
+
+Run `bun run tauri:dev`, then open **Settings → Practice exam** before connecting to a live attempt. No platform stack is needed. Use **Questions** to jump between examples or finish early. Speaking tasks request microphone access only when you press **Begin**. Practice is ungraded and kept in memory; finishing, reloading, closing the app or connecting to a live attempt clears it.
+
+`public/practice/paper.json` indexes the examples. Each question has its own file in `public/practice/questions/`. See [delivery](adr/002-question-delivery.md), [audio](adr/003-audio-lifecycle.md) and [live attempt isolation](adr/001-practice-and-live-attempts.md) for the design decisions.
+
 Other commands:
 
 ```bash
 bun run check         # tsc -b
+bun test              # practice delivery, media and saving
 bun run fmt           # oxfmt
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked

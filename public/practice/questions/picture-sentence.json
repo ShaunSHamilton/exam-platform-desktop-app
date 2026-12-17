@@ -1,0 +1,19 @@
+{
+  "id": "picture-sentence",
+  "prompt": "Write a sentence using both words.",
+  "language": "en",
+  "sources": [
+    {
+      "images": [
+        {
+          "src": "/practice/images/park.svg",
+          "alt": "A pond, a bench and trees in a park."
+        }
+      ],
+      "text": "bench   /   pond"
+    }
+  ],
+  "task": {
+    "kind": "write"
+  }
+}

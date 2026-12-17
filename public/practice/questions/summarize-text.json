@@ -1,0 +1,15 @@
+{
+  "id": "summarize-text",
+  "prompt": "Summarise the passage in one sentence.",
+  "language": "en",
+  "sources": [
+    {
+      "text": "The council turned an empty car park into a garden. Residents now grow vegetables there, and the local school uses a corner of the garden for science lessons. Every Friday, volunteers share the harvest with neighbours."
+    }
+  ],
+  "task": {
+    "kind": "write",
+    "minWords": 12,
+    "maxWords": 25
+  }
+}

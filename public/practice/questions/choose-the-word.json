@@ -1,0 +1,29 @@
+{
+  "id": "choose-the-word",
+  "prompt": "Choose a word for each gap.",
+  "language": "en",
+  "task": {
+    "kind": "gaps",
+    "lines": [
+      {
+        "text": "We ___ already eaten when the guests ___.",
+        "gaps": [
+          {
+            "options": [
+              "have",
+              "had",
+              "are"
+            ]
+          },
+          {
+            "options": [
+              "arrive",
+              "arriving",
+              "arrived"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
