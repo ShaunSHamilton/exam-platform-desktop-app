@@ -1,6 +1,23 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Exam Platform Dev",
   "identifier": "dev.freecodecamp.exams",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    },
+    "macOS": {
+      "files": null,
+      "signingIdentity": "-",
+      "entitlements": "./Entitlements.dev.plist"
+    },
+    "windows": {
+      "signCommand": null
+    }
+  },
   "app": {
     "windows": [
       {

@@ -31,7 +31,7 @@ In development, the app expects aAPI at `http://127.0.0.1:13001`.
 
 ### Practice exam
 
-Run `bun run tauri:dev`, then open **Settings → Practice exam** before connecting to a live attempt. No platform stack is needed. Use **Questions** to jump between examples or finish early. Speaking tasks request microphone access only when you press **Begin**. Practice is ungraded and kept in memory; finishing, reloading, closing the app or connecting to a live attempt clears it.
+Start the app with `bun run tauri:dev` or a [development build from GitHub Actions](#build-the-practice-exam-on-a-fork). Open **Settings → Practice exam** before connecting to a live attempt. No platform stack is needed. Use **Questions** to jump between examples or finish early. Speaking tasks request microphone access only when you press **Begin**. Practice is ungraded and kept in memory; finishing, reloading, closing the app or connecting to a live attempt clears it.
 
 `public/practice/paper.json` indexes the examples. Each question has its own file in `public/practice/questions/`. See [delivery](adr/002-question-delivery.md), [audio](adr/003-audio-lifecycle.md) and [live attempt isolation](adr/001-practice-and-live-attempts.md) for the design decisions.
 
@@ -47,6 +47,14 @@ cargo test --workspace --locked
 bun tauri icon public/logo.svg -o backend/icons
 reg.exe delete 'HKCU\Software\Classes\fcc-exam-platform' /f # remove deep-link windows->linux passthrough
 ```
+
+### Build the practice exam on a fork
+
+1. Push `.github/workflows/practice.yml` and the app changes to your fork's default branch. Enable GitHub Actions on the fork if prompted.
+2. Select **Actions → Build practice exam → Run workflow** and choose the branch to build.
+3. Open the completed run and download the **Artifacts** ZIP for your system. Extract it before running the Linux x64 AppImage (`chmod +x *.AppImage`), Windows x64 installer, or macOS DMG (Apple silicon and Intel).
+
+The workflow builds **Exam Platform Dev** with `ENVIRONMENT=development`. It needs no repository secrets and publishes no release. Windows may warn about the unsigned installer. The macOS app is ad-hoc signed, not notarized, so macOS may require approval in **System Settings → Privacy & Security**.
 
 ## Environment Variables
 
@@ -76,6 +84,7 @@ For local testing, run `bun run dev seed cdb` and `bun run dev wapp` in the Exam
 | -------------------- | --------------------------- | ---------------------------------------------------------------------------------------------- |
 | `checks.yml`         | PR, push to `main`          | `tsc`, `cargo fmt`, `clippy`, `test`                                                           |
 | `pr-title.yml`       | PR                          | Conventional commit PR title                                                                   |
+| `practice.yml`       | manual                      | Downloadable development builds for offline practice on Linux, Windows and macOS              |
 | `build.yml`          | PR, called by the two below | Unsigned build matrix on PRs; signed builds uploaded to the release when called                |
 | `release-please.yml` | push to `main`              | Release PR. On merge: draft `production/<version>` release, signed build, R2 upload            |
 | `publish.yml`        | manual                      | `staging` or `development` release candidate `<env>/<version>-rc.<n>`, signed build, R2 upload |
