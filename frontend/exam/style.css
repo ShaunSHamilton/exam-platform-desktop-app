@@ -86,6 +86,68 @@ button.primary:enabled:hover {
   min-height: 4rem;
 }
 
+.proctor-notice {
+  max-width: 36rem;
+}
+.proctor-notice :is(p, ul) {
+  margin: 0;
+}
+.proctor-notice li + li {
+  margin-top: 0.75rem;
+}
+.proctor-notice .countdown {
+  margin-inline-start: 0;
+}
+.exam-head .bar:has(.monitoring) {
+  flex-wrap: wrap;
+  padding-block: 0.5rem;
+}
+.monitoring,
+.camera,
+.report-error {
+  font-size: 0.875rem;
+}
+.monitoring,
+.camera {
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+}
+.camera video {
+  width: clamp(5rem, 12vw, 9rem);
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  transform: scaleX(-1);
+  border-radius: 0.375rem;
+  background: var(--muted);
+}
+.display-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.exam-head button {
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  font-size: inherit;
+}
+.report-error {
+  text-align: center;
+  background: var(--panel);
+  padding: 0.25rem;
+}
+@media (max-width: 50rem) {
+  .monitoring {
+    order: 1;
+    width: 100%;
+    justify-items: start;
+  }
+  .exam-head .bar:has(.camera) strong {
+    display: none;
+  }
+}
+
 .exam-head strong {
   font-weight: 600;
   font-size: 1.125rem;

@@ -4,6 +4,8 @@ import { Draft, type SaveState } from "./draft";
 import { MediaContext, type Playback } from "./media/player";
 import { completion, type Answer, type Delivery, type Paper, type Progress } from "./model";
 import { Navigator, type Statuses } from "./navigation";
+import { monitored, ProctoringControls, ProctorNotice } from "./proctoring/proctoring";
+import { Reports } from "./proctoring/reports";
 import { QuestionBody } from "./questions/question";
 import { Countdown } from "./time";
 import "./style.css";
@@ -12,15 +14,32 @@ type SittingProps = {
   api: ExamApi;
   paper: Paper;
   deadline: number;
+  live?: boolean;
   onFinish: (statuses: Statuses) => void;
 };
 
-export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
+export function ExamSession({ api, paper, deadline, onFinish, live = false }: SittingProps) {
+  const [accepted, setAccepted] = useState(false);
+  const [reportError, setReportError] = useState(false);
+  const [reports] = useState(
+    () => new Reports(api, paper.proctoring ?? {}, () => setReportError(true)),
+  );
   const [statuses, setStatuses] = useState<Statuses>(paper.statuses ?? {});
   const [expired, setExpired] = useState(false);
   const [index, setIndex] = useState(0);
   const ids = paper.sections.flatMap((s) => s.ids);
   const id = ids[index]!;
+  if (!accepted && !expired && monitored(reports.config)) {
+    return (
+      <ProctorNotice
+        config={reports.config}
+        live={live}
+        deadline={deadline}
+        onExpire={setExpired}
+        accept={() => setAccepted(true)}
+      />
+    );
+  }
   return (
     <div className="exam">
       <header className="exam-head">
@@ -28,7 +47,15 @@ export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
           <img src="/logo.svg" alt="" width="30" height="30" />
           <strong>{paper.title}</strong>
           <Countdown deadline={deadline} onExpire={setExpired} />
+          {accepted && !expired && (
+            <ProctoringControls reports={reports} questionId={id} live={live} />
+          )}
         </div>
+        {reportError && (
+          <p className="report-error" role="alert">
+            Some monitoring data could not be sent. You can continue the exam.
+          </p>
+        )}
       </header>
       <Page
         key={id}
@@ -38,9 +65,18 @@ export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
         id={id}
         statuses={statuses}
         expired={expired}
-        leave={(target, next) => {
-          if (target === "finish") onFinish(next);
-          else {
+        leave={async (target, next, changed) => {
+          if (accepted && !expired) {
+            await Promise.all([
+              changed && reports.signal(id, { kind: "QuestionSubmission" }),
+              target !== "finish" &&
+                reports.signal(id, { kind: "QuestionNavigation", toQuestionId: ids[target]! }),
+            ]);
+          }
+          if (target === "finish") {
+            await reports.submit();
+            onFinish(next);
+          } else {
             setStatuses(next);
             setIndex(target);
           }
@@ -65,7 +101,7 @@ function Page({
   index: number;
   statuses: Statuses;
   expired: boolean;
-  leave: (target: number | "finish", statuses: Statuses) => void;
+  leave: (target: number | "finish", statuses: Statuses, changed: boolean) => Promise<void>;
 }) {
   const [delivery, setDelivery] = useState<Delivery>();
   const [retry, setRetry] = useState(0);
@@ -76,7 +112,14 @@ function Page({
   const [active, activate] = useState<Playback | null>(null);
   const initial = useRef<Answer | undefined>(undefined);
   const [state, report] = useState<SaveState>();
-  const [draft] = useState(() => new Draft((answer) => api.save(id, answer), report));
+  const changed = useRef(false);
+  const [draft] = useState(
+    () =>
+      new Draft(async (answer) => {
+        await api.save(id, answer);
+        changed.current = true;
+      }, report),
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   const section = paper.sections.find((s) => s.ids.includes(id))!;
   const total = paper.sections.reduce((n, s) => n + s.ids.length, 0);
@@ -117,8 +160,9 @@ function Page({
     setSubmitError(false);
     try {
       if (!(await draft.flush())) return;
-      if (target === "finish") await api.submit();
-      leave(target, current);
+      const submitted = changed.current;
+      changed.current = false;
+      await leave(target, current, submitted);
     } catch {
       setSubmitError(true);
     } finally {
@@ -201,6 +245,7 @@ function Page({
                     }));
                   },
                   settle(take) {
+                    changed.current = true;
                     updateProgress((progress) => ({
                       ...progress,
                       takes: [...progress.takes, take],

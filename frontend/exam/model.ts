@@ -1,9 +1,28 @@
+export type ProctorSignal =
+  | { kind: "WindowFocus"; focused: boolean }
+  | { kind: "QuestionNavigation"; toQuestionId: string }
+  | { kind: "QuestionSubmission" }
+  | { kind: "FaceLost" };
+export type ProctorEvent = ProctorSignal & { questionId: string; at: number };
+export type Proctoring = {
+  events?: ("WindowFocus" | "QuestionNavigation")[];
+  webcam?: boolean;
+  faceDetection?: boolean;
+  screenshots?: {
+    triggers: ProctorSignal["kind"][];
+    maxWidth: number;
+    maxHeight: number;
+  };
+  monitors?: "Detect" | "AllowDisable";
+};
+
 export type Section = { title: string; ids: string[] };
 export type Paper = {
   title: string;
   sections: Section[];
   minutes: number;
   finishLabel: string;
+  proctoring?: Proctoring;
   statuses?: Record<string, Completion>;
   labels?: Record<string, string>;
 };

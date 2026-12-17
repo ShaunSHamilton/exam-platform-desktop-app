@@ -2,6 +2,17 @@
   "title": "English practice",
   "finishLabel": "Finish practice",
   "minutes": 90,
+  "proctoring": {
+    "webcam": true,
+    "face_detection": true,
+    "screenshots": {
+      "triggers": [
+        "FaceLost"
+      ],
+      "max_width": 1280,
+      "max_height": 720
+    }
+  },
   "sections": [
     {
       "title": "Reading",

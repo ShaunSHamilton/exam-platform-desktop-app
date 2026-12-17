@@ -3,7 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { liveApi } from "../frontend/exam/live";
 
 beforeEach(() => {
-  Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
+  Object.defineProperty(globalThis, "window", { value: { crypto }, configurable: true });
 });
 
 afterEach(() => {
@@ -14,18 +14,25 @@ afterEach(() => {
 test("live exam uses scoped native operations, including one submission", async () => {
   const requests: unknown[] = [];
   const paper = { title: "Live exam", sections: [{ title: "Writing", ids: ["q"] }] };
-  const item = { id: "q", prompt: "Write", task: { kind: "write" } };
+  const item = {
+    id: "q",
+    prompt: "Write",
+    task: { kind: "write", read_seconds: 30, min_words: 5, max_words: 30 },
+  };
   mockIPC((command, args) => {
     expect(command).toBe("deliver");
     requests.push(args);
     if (requests.length === 1) return { kind: "json", value: paper };
     if (requests.length === 2)
-      return { kind: "json", value: { item, progress: { takes: [], plays: {} }, readMs: 1000 } };
+      return { kind: "json", value: { item, progress: { takes: [], plays: {} }, read_ms: 1000 } };
     return { kind: "empty" };
   });
   expect(await liveApi.paper()).toEqual(paper);
   const question = await liveApi.question("q");
-  expect(question.item).toEqual(item);
+  expect(question.item).toEqual({
+    ...item,
+    task: { kind: "write", readSeconds: 30, minWords: 5, maxWords: 30 },
+  });
   expect(question.progress.readUntil).toBeGreaterThan(performance.now());
   const answer = { kind: "text" as const, values: ["hello"] };
   await liveApi.save("q", answer);
@@ -36,6 +43,73 @@ test("live exam uses scoped native operations, including one submission", async 
     { operation: { kind: "save", id: "q", answer } },
     { operation: { kind: "submit" } },
   ]);
+});
+
+test("live paper maps snake_case fields but preserves Rust variants, IDs and labels", async () => {
+  const sections = [{ title: "Section_one", ids: ["q_one"] }];
+  const labels = { q_one: "window_focus" };
+  const statuses = { q_one: "answered" };
+  mockIPC(() => ({
+    kind: "json",
+    value: {
+      sections,
+      labels,
+      statuses,
+      finish_label: "Submit_exam",
+      proctoring: {
+        events: ["WindowFocus", "QuestionNavigation"],
+        face_detection: true,
+        monitors: "AllowDisable",
+        screenshots: {
+          triggers: ["QuestionSubmission", "FaceLost"],
+          max_width: 640,
+          max_height: 360,
+        },
+      },
+    },
+  }));
+  expect(await liveApi.paper()).toEqual({
+    sections,
+    labels,
+    statuses,
+    finishLabel: "Submit_exam",
+    proctoring: {
+      events: ["WindowFocus", "QuestionNavigation"],
+      faceDetection: true,
+      monitors: "AllowDisable",
+      screenshots: { triggers: ["QuestionSubmission", "FaceLost"], maxWidth: 640, maxHeight: 360 },
+    },
+  });
+});
+
+test("live question maps nested turn fields but preserves clip sources and play keys", async () => {
+  const audio = { src: "clip_one.mp3", plays: 2 };
+  const progress = { takes: [], plays: { "clip_one.mp3": 1 } };
+  mockIPC(() => ({
+    kind: "json",
+    value: {
+      item: {
+        id: "q_one",
+        task: {
+          kind: "speak",
+          reading_seconds: 10,
+          turns: [{ audio, preparation_seconds: 2, answer_seconds: 15 }, { target_seconds: 10 }],
+        },
+      },
+      progress,
+    },
+  }));
+  expect(await liveApi.question("q_one")).toEqual({
+    item: {
+      id: "q_one",
+      task: {
+        kind: "speak",
+        readingSeconds: 10,
+        turns: [{ audio, preparationSeconds: 2, answerSeconds: 15 }, { targetSeconds: 10 }],
+      },
+    },
+    progress,
+  });
 });
 
 test("live audio preserves bytes, MIME type, turn and last play", async () => {
@@ -60,6 +134,36 @@ test("live audio preserves bytes, MIME type, turn and last play", async () => {
     { operation: { kind: "record", id: "q", part: 0, bytes, mime } },
     { operation: { kind: "recording", id: "q", part: 0 } },
     { operation: { kind: "pass", id: "q", part: 1 } },
+  ]);
+});
+
+test("proctoring passes only the signal to native delivery, not image data", async () => {
+  const event = {
+    kind: "QuestionNavigation" as const,
+    questionId: "q1",
+    toQuestionId: "q2",
+    at: 123,
+  };
+  const requests: unknown[] = [];
+  let captured = false;
+  mockIPC((command, args) => {
+    expect(command).toBe("deliver");
+    const { operation, captured } = args as {
+      operation: unknown;
+      captured?: { onmessage: () => void };
+    };
+    requests.push(operation);
+    captured?.onmessage();
+    return { kind: "empty" };
+  });
+  await liveApi.report("event", event);
+  await liveApi.report("screenshot", event, () => {
+    captured = true;
+  });
+  expect(captured).toBe(true);
+  expect(requests).toEqual([
+    { kind: "event", event },
+    { kind: "screenshot", event },
   ]);
 });
 

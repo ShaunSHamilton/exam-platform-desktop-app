@@ -41,6 +41,9 @@ fn main() -> ExitCode {
             attempt::view,
             attempt::start,
             attempt::delivery::deliver,
+            attempt::displays::display_settings,
+            #[cfg(windows)]
+            attempt::displays::disable_display,
             update::update_status,
             update::check_update,
             update::install_update

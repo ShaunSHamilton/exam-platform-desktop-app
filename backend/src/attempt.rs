@@ -9,6 +9,8 @@ use tokio::sync::Mutex;
 use crate::update::Updates;
 
 pub mod delivery;
+pub mod displays;
+mod proctoring;
 
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
@@ -59,6 +61,9 @@ struct Attempt {
     token: Option<String>,
     view: View,
     expiry: Option<tauri::async_runtime::JoinHandle<()>>,
+    proctoring: proctoring::Policy,
+    #[cfg(windows)]
+    disabled: Option<displays::Disabled>,
 }
 
 impl Attempt {
@@ -73,6 +78,9 @@ impl Attempt {
             token: Some(credentials.token),
             view,
             expiry: Some(expiry),
+            proctoring: proctoring::Policy::default(),
+            #[cfg(windows)]
+            disabled: None,
         }
     }
 
@@ -173,6 +181,7 @@ impl Desktop {
         if let Some(token) = attempt.token.take() {
             self.close_session(&token).await;
         }
+        *attempt = Attempt::default();
     }
 }
 

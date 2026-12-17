@@ -1,4 +1,4 @@
-import type { Answer, Delivery, Paper } from "./model";
+import type { Answer, Delivery, Paper, ProctorEvent } from "./model";
 
 export type ExamRequest =
   | { kind: "paper" }
@@ -8,6 +8,8 @@ export type ExamRequest =
   | { kind: "record"; id: string; part: number; blob: Blob }
   | { kind: "recording"; id: string; part: number }
   | { kind: "pass"; id: string; part: number }
+  | { kind: "event"; event: ProctorEvent }
+  | { kind: "screenshot"; event: ProctorEvent; captured?: () => void }
   | { kind: "submit" };
 
 export type Transport = (request: ExamRequest, signal?: AbortSignal) => Promise<Response>;
@@ -62,6 +64,10 @@ export class ExamApi {
 
   async pass(id: string, part: number) {
     await this.send({ kind: "pass", id, part });
+  }
+
+  async report(kind: "event" | "screenshot", event: ProctorEvent, captured?: () => void) {
+    await this.send(kind === "event" ? { kind, event } : { kind, event, captured });
   }
 
   async submit() {

@@ -21,7 +21,7 @@ function LiveExam({ remainingMs }: { remainingMs: number }) {
   return (
     <LoadPaper api={liveApi}>
       {(paper) => (
-        <ExamSession api={liveApi} paper={paper} deadline={deadline} onFinish={refresh} />
+        <ExamSession live api={liveApi} paper={paper} deadline={deadline} onFinish={refresh} />
       )}
     </LoadPaper>
   );

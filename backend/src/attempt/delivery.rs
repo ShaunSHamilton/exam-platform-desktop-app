@@ -1,11 +1,14 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, Webview, ipc::JavaScriptChannelId};
 
-use super::{Attempt, Desktop, View};
+use super::{
+    Attempt, Desktop, View,
+    proctoring::{self, Event, Policy, Size},
+};
 
 #[cfg(test)]
 mod tests;
@@ -39,6 +42,12 @@ pub enum Operation {
         id: String,
         part: u32,
     },
+    Event {
+        event: Event,
+    },
+    Screenshot {
+        event: Event,
+    },
     Submit,
 }
 
@@ -56,7 +65,10 @@ pub enum Reply {
     Empty,
 }
 
+#[derive(Clone, Copy)]
 enum Expected {
+    Paper,
+    Screenshot(Size),
     Json,
     Audio,
     Empty,
@@ -68,6 +80,7 @@ impl Desktop {
         &self,
         operation: Operation,
         token: &str,
+        policy: &Policy,
     ) -> Result<(RequestBuilder, Expected), StatusCode> {
         let question = |method, id: &str, tail: &[&str]| {
             if matches!(id, "" | "." | "..") {
@@ -80,7 +93,7 @@ impl Desktop {
         Ok(match operation {
             Operation::Paper => (
                 self.request(Method::GET, &["attempt", "paper"], token),
-                Expected::Json,
+                Expected::Paper,
             ),
             Operation::Question { id } => (question(Method::GET, &id, &[])?, Expected::Json),
             Operation::Save { id, answer } => (
@@ -110,6 +123,22 @@ impl Desktop {
             Operation::Pass { id, part } => (
                 question(Method::PUT, &id, &["passes", &part.to_string()])?,
                 Expected::Empty,
+            ),
+            Operation::Event { event } => {
+                if !policy.reports(&event) {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                (
+                    self.request(Method::POST, &["attempt", "events"], token)
+                        .json(&event),
+                    Expected::Empty,
+                )
+            }
+            Operation::Screenshot { event } => (
+                self.request(Method::POST, &["attempt", "screenshots"], token)
+                    .query(&event)
+                    .header(CONTENT_TYPE, "image/jpeg"),
+                Expected::Screenshot(policy.screenshot(&event).ok_or(StatusCode::FORBIDDEN)?),
             ),
             Operation::Submit => (
                 self.request(Method::POST, &["attempt", "submission"], token),
@@ -151,13 +180,13 @@ async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, Stat
         return Err(response.status());
     }
     match expected {
-        Expected::Json => response
+        Expected::Paper | Expected::Json => response
             .json()
             .await
             .map(|value| Reply::Json { value })
             .map_err(|_| StatusCode::BAD_GATEWAY),
         Expected::Audio => audio(response).await,
-        Expected::Empty | Expected::Submission => Ok(Reply::Empty),
+        Expected::Empty | Expected::Screenshot(_) | Expected::Submission => Ok(Reply::Empty),
     }
 }
 
@@ -165,21 +194,45 @@ async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, Stat
 pub async fn deliver(
     app: AppHandle,
     desktop: State<'_, Desktop>,
+    webview: Webview,
     operation: Operation,
+    captured: Option<JavaScriptChannelId>,
 ) -> Result<Reply, u16> {
+    let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
     let attempt = desktop.attempt.lock().await;
-    if !matches!(attempt.view, View::Exam { .. }) {
+    let View::Exam { deadline } = attempt.view else {
         return Err(StatusCode::UNAUTHORIZED.as_u16());
+    };
+    if matches!(
+        operation,
+        Operation::Event { .. } | Operation::Screenshot { .. }
+    ) && Instant::now() >= deadline
+    {
+        return Err(StatusCode::FORBIDDEN.as_u16());
     }
     let token = attempt
         .token
         .clone()
         .ok_or(StatusCode::UNAUTHORIZED.as_u16())?;
     let (request, expected) = desktop
-        .delivery_request(operation, &token)
+        .delivery_request(operation, &token, &attempt.proctoring)
         .map_err(|status| status.as_u16())?;
     let submitting = matches!(expected, Expected::Submission);
     let submission_guard = submitting.then_some(attempt);
+    let request = if let Expected::Screenshot(size) = expected {
+        let bytes = proctoring::capture(size)
+            .await
+            .map_err(|status| status.as_u16())?;
+        if let Some(captured) = captured {
+            let _ = captured.send(());
+        }
+        if desktop.attempt.lock().await.token.as_ref() != Some(&token) {
+            return Err(StatusCode::UNAUTHORIZED.as_u16());
+        }
+        request.body(bytes)
+    } else {
+        request
+    };
     let result = send(request, expected).await;
     let mut attempt = match submission_guard {
         Some(guard) => guard,
@@ -188,8 +241,11 @@ pub async fn deliver(
     if attempt.token.as_ref() != Some(&token) {
         return Err(StatusCode::UNAUTHORIZED.as_u16());
     }
-    match result {
-        Err(StatusCode::UNAUTHORIZED) => attempt.expire(&app),
+    match &result {
+        Ok(Reply::Json { value }) if matches!(expected, Expected::Paper) => {
+            attempt.proctoring = Policy::from_paper(value).map_err(|status| status.as_u16())?;
+        }
+        Err(status) if *status == StatusCode::UNAUTHORIZED => attempt.expire(&app),
         Ok(_) if submitting => *attempt = Attempt::default(),
         _ => {}
     }

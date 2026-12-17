@@ -9,6 +9,7 @@
         "@tanstack/react-router": "1.170.41",
         "@tanstack/router-plugin": "1.168.45",
         "@tauri-apps/api": "2.13.0",
+        "picoface": "3.1.0",
         "react": "19.3.0",
         "react-dom": "19.3.0",
       },
@@ -389,6 +390,8 @@
     "pathe": ["pathe@2.0.3", "", {}, "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
+
+    "picoface": ["picoface@3.1.0", "", {}, "sha512-fJar/JkEc1Kk1MvV9zhBANOeU+RQ3A+dybNxFSCf6pAzsuXQ35MowJNb08YGqZZg2L22W03tRfd4o9WbbGaoNQ=="],
 
     "picomatch": ["picomatch@4.0.7", "", {}, "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="],
 

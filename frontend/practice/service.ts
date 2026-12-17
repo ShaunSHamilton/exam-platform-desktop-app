@@ -101,6 +101,7 @@ export function practiceApi(assets: Assets = fetch) {
       recordings.clear();
       return new Response();
     }
+    if (request.kind === "event" || request.kind === "screenshot") return new Response();
     const { id } = request;
     if (!id || !paper?.sections.some((s) => s.ids.includes(id))) {
       return new Response(null, { status: 404 });
