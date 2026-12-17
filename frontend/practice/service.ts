@@ -1,4 +1,4 @@
-import { ExamApi, type Transport } from "../exam/api";
+import { ExamApi } from "../exam/api";
 import {
   completion,
   fieldCount,
@@ -70,7 +70,9 @@ function accepts(task: Task, answer: Answer) {
 
 const conflict = () => new Response(null, { status: 409 });
 
-export function practiceApi(assets: Transport = fetch) {
+type Assets = (path: string, init: RequestInit) => Promise<Response>;
+
+export function practiceApi(assets: Assets = fetch) {
   const progress = new Map<string, Progress>();
   const recordings = new Map<string, Blob>();
   const statuses: Record<string, Completion> = {};
@@ -78,9 +80,9 @@ export function practiceApi(assets: Transport = fetch) {
   let paper: Paper | undefined;
   let current: Question | undefined;
 
-  return new ExamApi(async (path, { method = "GET", body, signal }) => {
+  return new ExamApi(async (request, signal) => {
     if (submitted) return conflict();
-    if (path === "/paper" && method === "GET") {
+    if (request.kind === "paper") {
       const res = await assets("/practice/paper.json", { signal });
       if (!res.ok) return res;
       const metadata: Paper = await res.json();
@@ -92,20 +94,19 @@ export function practiceApi(assets: Transport = fetch) {
       paper = { ...metadata, statuses, labels };
       return Response.json(paper);
     }
-    if (path === "/submission" && method === "POST") {
+    if (request.kind === "submit") {
       submitted = true;
       current = undefined;
       progress.clear();
       recordings.clear();
       return new Response();
     }
-    const [, root, encoded, action, part] = path.split("/");
-    const id = decodeURIComponent(encoded ?? "");
-    if (root !== "questions" || !id || !paper?.sections.some((s) => s.ids.includes(id))) {
+    const { id } = request;
+    if (!id || !paper?.sections.some((s) => s.ids.includes(id))) {
       return new Response(null, { status: 404 });
     }
-    if (!action && method === "GET") {
-      const res = await assets(`/practice/questions/${encoded}.json`, { signal });
+    if (request.kind === "question") {
+      const res = await assets(`/practice/questions/${encodeURIComponent(id)}.json`, { signal });
       if (!res.ok) return res;
       const item: Question = await res.json();
       signal?.throwIfAborted();
@@ -129,36 +130,36 @@ export function practiceApi(assets: Transport = fetch) {
     if (!state || current?.id !== id || (state.readUntil && state.readUntil > performance.now()))
       return conflict();
     const { task } = current;
-    if (action === "answer" && method === "PUT" && typeof body === "string") {
-      const answer: Answer = JSON.parse(body);
-      if (!accepts(task, answer)) return conflict();
-      state.answer = answer;
-    } else if (action === "plays" && method === "POST" && typeof body === "string") {
-      const clip = clips(current, state.takes.length).find((clip) => clip?.src === body);
+    if (request.kind === "save") {
+      if (!accepts(task, request.answer)) return conflict();
+      state.answer = request.answer;
+    } else if (request.kind === "play") {
+      const { src } = request;
+      const clip = clips(current, state.takes.length).find((clip) => clip?.src === src);
       if (!clip) return conflict();
       const res = await assets(clip.src, { signal });
       if (!res.ok) return res;
       const audio = await res.blob();
       signal?.throwIfAborted();
-      const remaining = clip.plays - (state.plays[body] ?? 0);
+      const remaining = clip.plays - (state.plays[src] ?? 0);
       if (submitted || !audio.size || remaining <= 0) return conflict();
-      state.plays[body] = clip.plays - remaining + 1;
+      state.plays[src] = clip.plays - remaining + 1;
       return new Response(audio, { headers: { "Plays-Remaining": String(remaining - 1) } });
-    } else if (action === "recordings" && method === "GET" && recordings.has(path)) {
-      return new Response(recordings.get(path));
-    } else if (
-      task.kind !== "speak" ||
-      part !== String(state.takes.length) ||
-      !task.turns[state.takes.length]
-    ) {
-      return conflict();
-    } else if (action === "recordings" && method === "PUT" && body instanceof Blob && body.size) {
-      recordings.set(path, body);
-      state.takes.push("recorded");
-    } else if (action === "pass" && method === "POST") {
-      state.takes.push("passed");
     } else {
-      return conflict();
+      const key = `${id}:${request.part}`;
+      if (request.kind === "recording") {
+        const recording = recordings.get(key);
+        return recording ? new Response(recording) : conflict();
+      }
+      if (task.kind !== "speak" || request.part !== state.takes.length || !task.turns[request.part])
+        return conflict();
+      if (request.kind === "record") {
+        if (!request.blob.size) return conflict();
+        recordings.set(key, request.blob);
+        state.takes.push("recorded");
+      } else {
+        state.takes.push("passed");
+      }
     }
     statuses[id] = completion(task, state);
     return new Response();

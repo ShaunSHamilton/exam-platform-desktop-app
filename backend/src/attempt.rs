@@ -1,15 +1,18 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use reqwest::{Client, StatusCode, Url};
-use serde::{Deserialize, Serialize};
+use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
+use serde::{Deserialize, Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 
 use crate::update::Updates;
 
+pub mod delivery;
+
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
+const SUBMISSION_GRACE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Deserialize)]
 struct Credentials {
@@ -17,25 +20,38 @@ struct Credentials {
     expires_in: u64,
 }
 
-#[derive(Deserialize)]
-struct Started {
-    prompt: String,
-    #[serde(flatten)]
-    credentials: Credentials,
+pub fn mock_data() -> bool {
+    env!("MOCK_DATA") == "true"
 }
 
-#[derive(Clone, Default, Serialize)]
+fn remaining_ms<S: Serializer>(deadline: &Instant, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u128(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis(),
+    )
+}
+
+#[derive(Clone, Serialize)]
 #[serde(tag = "page", rename_all = "lowercase")]
 pub enum View {
-    #[default]
-    Home,
+    Home {
+        mock: bool,
+    },
     Ready,
     Exam {
-        prompt: String,
+        #[serde(rename = "remainingMs", serialize_with = "remaining_ms")]
+        deadline: Instant,
     },
     Error {
         message: &'static str,
     },
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self::Home { mock: mock_data() }
+    }
 }
 
 #[derive(Default)]
@@ -51,16 +67,19 @@ impl Attempt {
         let expiry = tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(credentials.expires_in)).await;
             let desktop = handle.state::<Desktop>();
-            let mut attempt = desktop.attempt.lock().await;
-            attempt.token = None;
-            attempt.view = View::Error { message: INVALID };
-            let _ = handle.emit("attempt-changed", ());
+            desktop.attempt.lock().await.expire(&handle);
         });
         Self {
             token: Some(credentials.token),
             view,
             expiry: Some(expiry),
         }
+    }
+
+    fn expire(&mut self, app: &AppHandle) {
+        *self = Self::default();
+        self.view = View::Error { message: INVALID };
+        let _ = app.emit("attempt-changed", ());
     }
 }
 
@@ -73,6 +92,7 @@ impl Drop for Attempt {
 }
 
 pub struct Desktop {
+    api: Url,
     client: Client,
     attempt: Mutex<Attempt>,
 }
@@ -99,50 +119,59 @@ fn launch_code(url: &Url, api: &Url) -> Option<String> {
 }
 
 impl Desktop {
-    pub fn new() -> reqwest::Result<Self> {
+    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let api = Url::parse(env!("EXAMS_API_URL"))?.join("/api/v1/desktop")?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
             .build()?;
         Ok(Self {
+            api,
             client,
             attempt: Mutex::default(),
         })
     }
 
-    async fn post(&self, action: &str, token: &str) -> Result<reqwest::Response, &'static str> {
-        let timeout = if action == "quit" { 3 } else { 10 };
+    fn request(&self, method: Method, path: &[&str], token: &str) -> RequestBuilder {
+        let mut url = self.api.clone();
+        url.path_segments_mut().expect("API base URL").extend(path);
+        self.client.request(method, url).bearer_auth(token)
+    }
+
+    async fn credentials(&self, resource: &str, token: &str) -> Result<Credentials, &'static str> {
         let response = self
-            .client
-            .post(format!("{}/desktop/{action}", env!("AUTH_API_URL")))
-            .timeout(Duration::from_secs(timeout))
-            .bearer_auth(token)
+            .request(Method::POST, &[resource], token)
             .send()
             .await
             .map_err(|_| UNAVAILABLE)?;
         match response.status() {
             StatusCode::UNAUTHORIZED => Err(INVALID),
-            status if status.is_success() => Ok(response),
+            status if status.is_success() => response.json().await.map_err(|_| UNAVAILABLE),
             _ => Err(UNAVAILABLE),
         }
     }
 
+    async fn close_session(&self, token: &str) {
+        let result = self
+            .request(Method::DELETE, &["session"], token)
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await;
+        if !result.is_ok_and(|response| response.status().is_success()) {
+            tracing::warn!("failed to close desktop session");
+        }
+    }
+
     async fn redeem(&self, url: &Url) -> Result<Credentials, &'static str> {
-        let api = Url::parse(env!("AUTH_API_URL")).map_err(|_| UNAVAILABLE)?;
-        let code = launch_code(url, &api)
+        let code = launch_code(url, &self.api)
             .ok_or("Invalid link. Open the matching desktop app from the web app.")?;
-        self.post("session", &code)
-            .await?
-            .json()
-            .await
-            .map_err(|_| UNAVAILABLE)
+        self.credentials("session", &code).await
     }
 
     pub async fn quit(&self) {
         let mut attempt = self.attempt.lock().await;
-        if let Some(token) = attempt.token.take()
-            && let Err(err) = self.post("quit", &token).await
-        {
-            tracing::warn!(%err, "failed to close desktop session");
+        if let Some(token) = attempt.token.take() {
+            self.close_session(&token).await;
         }
     }
 }
@@ -166,7 +195,7 @@ pub fn open(app: &AppHandle, urls: Vec<Url>) {
                 *attempt = Attempt::new(&app, credentials, View::Ready);
                 drop(attempt);
                 if let Some(token) = previous {
-                    let _ = desktop.post("quit", &token).await;
+                    desktop.close_session(&token).await;
                 }
             }
             Err(message) if attempt.token.is_none() => attempt.view = View::Error { message },
@@ -195,35 +224,20 @@ pub async fn start(
     updates: State<'_, Updates>,
 ) -> Result<(), &'static str> {
     let mut attempt = desktop.attempt.lock().await;
-    updates.require(&app).await?;
-    let token = attempt.token.as_deref().ok_or(INVALID)?;
-    let result = desktop.post("start", token).await;
-    if matches!(result, Err(INVALID)) {
-        *attempt = Attempt::default();
-    }
-    let started: Started = result?.json().await.map_err(|_| UNAVAILABLE)?;
-    *attempt = Attempt::new(
-        &app,
-        started.credentials,
-        View::Exam {
-            prompt: started.prompt,
-        },
-    );
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn submit(desktop: State<'_, Desktop>) -> Result<(), &'static str> {
-    let mut attempt = desktop.attempt.lock().await;
-    if !matches!(attempt.view, View::Exam { .. }) {
+    if !matches!(attempt.view, View::Ready) {
         return Err(INVALID);
     }
+    updates.require(&app).await?;
     let token = attempt.token.as_deref().ok_or(INVALID)?;
-    let result = desktop.post("submit", token).await;
-    if result.is_ok() || matches!(result, Err(INVALID)) {
-        *attempt = Attempt::default();
+    let result = desktop.credentials("attempt", token).await;
+    if matches!(result, Err(INVALID)) {
+        attempt.expire(&app);
     }
-    result.map(|_| ())
+    let credentials = result?;
+    let duration = Duration::from_secs(credentials.expires_in).saturating_sub(SUBMISSION_GRACE);
+    let deadline = Instant::now().checked_add(duration).ok_or(UNAVAILABLE)?;
+    *attempt = Attempt::new(&app, credentials, View::Exam { deadline });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -235,23 +249,23 @@ mod tests {
         let code = "a".repeat(64);
         for host in [
             "127.0.0.1",
-            "auth-api.freecodecamp.dev",
-            "auth-api.freecodecamp.org",
+            "exams-api.freecodecamp.dev",
+            "exams-api.freecodecamp.org",
         ] {
             let api = Url::parse(&format!("https://{host}")).unwrap();
             let link =
                 Url::parse(&format!("fcc-exam-platform://{host}/connect?code={code}")).unwrap();
             assert_eq!(launch_code(&link, &api), Some(code.clone()));
         }
-        let api = Url::parse("https://auth-api.freecodecamp.org").unwrap();
+        let api = Url::parse("https://exams-api.freecodecamp.org").unwrap();
         for link in [
-            format!("fcc-exam-platform://auth-api.freecodecamp.dev/connect?code={code}"),
-            format!("https://auth-api.freecodecamp.org/connect?code={code}"),
-            format!("fcc-exam-platform://auth-api.freecodecamp.org/other?code={code}"),
+            format!("fcc-exam-platform://exams-api.freecodecamp.dev/connect?code={code}"),
+            format!("https://exams-api.freecodecamp.org/connect?code={code}"),
+            format!("fcc-exam-platform://exams-api.freecodecamp.org/other?code={code}"),
             format!(
-                "fcc-exam-platform://auth-api.freecodecamp.org/connect?code={code}&code={code}"
+                "fcc-exam-platform://exams-api.freecodecamp.org/connect?code={code}&code={code}"
             ),
-            "fcc-exam-platform://auth-api.freecodecamp.org/connect?code=short".into(),
+            "fcc-exam-platform://exams-api.freecodecamp.org/connect?code=short".into(),
         ] {
             assert!(launch_code(&Url::parse(&link).unwrap(), &api).is_none());
         }

@@ -1,6 +1,6 @@
 # Practice walkthrough (Windows)
 
-Start a **dedicated development instance** on the hidden desktop in [AGENTS.md](../../AGENTS.md), with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 --mute-audio`. No platform stack or launch link is required. Leave it on **Open Exam Platform in Browser**. Never use a candidate session. Close the test app after the run.
+Start a **dedicated development instance** on the hidden desktop in [AGENTS.md](../../AGENTS.md), built with `MOCK_DATA=true` and launched with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 --mute-audio`. No platform stack or launch link is required. Leave it on **Open practice exam**. Never use a candidate session. Close the test app after the run.
 
 From the repository in PowerShell, copy the script into a scratch directory with Playwright installed:
 

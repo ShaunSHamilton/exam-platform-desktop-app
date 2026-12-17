@@ -1,5 +1,5 @@
 import { createRootRoute, Outlet } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { AttemptProvider, useAttempt } from "../attempt";
 import { Practice } from "../practice/practice";
 import { UpdateGate } from "../update";
@@ -69,14 +69,18 @@ function SettingsMenu({ practice }: { practice?: () => void }) {
 function Screen() {
   const { view } = useAttempt();
   const [practice, setPractice] = useState(false);
-  const home = view.page === "home";
-  useEffect(() => {
-    if (!home) setPractice(false);
-  }, [home]);
+  const mock = view.page === "home" && view.mock;
+  const openPractice = mock && !practice ? () => setPractice(true) : undefined;
   return (
     <>
-      <SettingsMenu practice={home && !practice ? () => setPractice(true) : undefined} />
-      {home && practice ? <Practice onExit={() => setPractice(false)} /> : <Outlet />}
+      <SettingsMenu practice={openPractice} />
+      {openPractice ? (
+        <button onClick={openPractice}>Open practice exam</button>
+      ) : mock ? (
+        <Practice onExit={() => setPractice(false)} />
+      ) : (
+        <Outlet />
+      )}
     </>
   );
 }

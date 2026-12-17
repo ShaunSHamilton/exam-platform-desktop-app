@@ -76,13 +76,13 @@ jobs:
             const updatedCargoToml = cargoToml.replace(/^version = ".*"/m, `version = "${newVersion}"`)
             fs.writeFileSync('./backend/Cargo.toml', updatedCargoToml)
 
-      - name: set AUTH_API_URL
+      - name: set EXAMS_API_URL
         shell: bash
         run: |
           case "$ENVIRONMENT" in
-            development) echo "AUTH_API_URL=http://127.0.0.1:13001" >> "$GITHUB_ENV" ;;
-            staging) echo "AUTH_API_URL=https://auth-api.freecodecamp.dev" >> "$GITHUB_ENV" ;;
-            production) echo "AUTH_API_URL=https://auth-api.freecodecamp.org" >> "$GITHUB_ENV" ;;
+            development) echo "EXAMS_API_URL=http://127.0.0.1:13001" >> "$GITHUB_ENV" ;;
+            staging) echo "EXAMS_API_URL=https://exams-api.freecodecamp.dev" >> "$GITHUB_ENV" ;;
+            production) echo "EXAMS_API_URL=https://exams-api.freecodecamp.org" >> "$GITHUB_ENV" ;;
             *) echo "::error::unknown ENVIRONMENT $ENVIRONMENT"; exit 1 ;;
           esac
 

@@ -110,8 +110,9 @@ function Page({
   const current = delivery
     ? { ...statuses, [id]: completion(delivery.item.task, delivery.progress) }
     : statuses;
+  const disabled = busy || capturing || active?.kind === "loading";
   async function move(target: number | "finish") {
-    if (busy || capturing) return;
+    if (disabled) return;
     setBusy(true);
     setSubmitError(false);
     try {
@@ -218,7 +219,7 @@ function Page({
         paper={paper}
         index={index}
         statuses={current}
-        disabled={busy || capturing}
+        disabled={disabled}
         playing={active?.kind === "prompt"}
         move={move}
         state={state}

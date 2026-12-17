@@ -36,9 +36,7 @@ async function go(n) {
 }
 
 async function walk() {
-  await button("Open Exam Platform in Browser").waitFor();
-  await click("Open settings");
-  await click("Practice exam");
+  await click("Open practice exam");
   await button("Start practice").waitFor();
   assert.equal(requests.length, 0);
   await click("Start practice");
@@ -256,7 +254,7 @@ try {
   await click("Finish practice…");
   await click("Finish practice");
   await click("Done");
-  await button("Open Exam Platform in Browser").waitFor();
+  await button("Open practice exam").waitFor();
   await failureAndExpiry();
   assert.deepEqual(errors, []);
   console.log("Practice walkthrough passed");

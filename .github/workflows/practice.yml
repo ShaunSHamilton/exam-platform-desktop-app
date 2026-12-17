@@ -8,6 +8,7 @@ permissions:
 
 env:
   ENVIRONMENT: development
+  MOCK_DATA: "true"
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:

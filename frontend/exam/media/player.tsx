@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from "r
 import type { ExamApi } from "../api";
 import type { Clip, Progress } from "../model";
 
-export type Playback = { id: string; kind: "prompt" | "review" };
+export type Playback = { id: string; kind: "loading" | "prompt" | "review" };
 
 type MediaSession = {
   api: ExamApi;
@@ -68,14 +68,15 @@ export function Player({ clip, label = "recording" }: { clip: Clip; label?: stri
     const controller = new AbortController();
     request.current = controller;
     setError("");
-    activate({ id: playerId, kind: "prompt" });
     try {
       if (!blocked) {
+        activate({ id: playerId, kind: "loading" });
         const grant = await api.play(id, clip.src, controller.signal);
         if (controller.signal.aborted) return;
         spend(clip.src, clip.plays - grant.remaining);
         audio.src = URL.createObjectURL(grant.audio);
       }
+      activate({ id: playerId, kind: "prompt" });
       await audio.play();
       setBlocked(false);
     } catch (err) {

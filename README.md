@@ -7,7 +7,7 @@ The desktop app (dApp) candidates take freeCodeCamp exams on. It shows exam cont
 | `frontend/` | React, TanStack Query/Router, built by Vite (`index.html`, `vite.config.ts`) |
 | `backend/`  | Tauri crate `desktop-app`                                                    |
 | `runtime/`  | Crate for environment, tracing + Sentry, and exit codes                      |
-| Reaches     | aAPI only, at `AUTH_API_URL`                                                 |
+| Reaches     | eAPI only, at `EXAMS_API_URL`                                                |
 | Dev port    | `localhost:1420` (Vite, fixed for Tauri)                                     |
 
 ## Prerequisites
@@ -27,11 +27,11 @@ bun run tauri:dev     # Vite + Tauri, with backend/tauri.dev.conf.json
 bun run tauri:build   # release bundle
 ```
 
-In development, the app expects aAPI at `http://127.0.0.1:13001`.
+Live builds use the Exams API (eAPI), defaulting to `http://127.0.0.1:13001` in development. See [desktop HTTP API](docs/api-spec.md) for route status. Exam delivery handlers are currently stubs; use mock mode to try a full exam locally.
 
 ### Practice exam
 
-Start the app with `bun run tauri:dev` or a [development build from GitHub Actions](#build-the-practice-exam-on-a-fork). Open **Settings → Practice exam** before connecting to a live attempt. No platform stack is needed. Use **Questions** to jump between examples or finish early. Speaking tasks request microphone access only when you press **Begin**. Practice is ungraded and kept in memory; finishing, reloading, closing the app or connecting to a live attempt clears it.
+Set `MOCK_DATA=true` in `.env` and run `bun run tauri:dev`, or use a [practice build from GitHub Actions](#build-the-practice-exam-on-a-fork). Select **Open practice exam** or **Settings → Practice exam**. Mock builds ignore live links and need no platform stack. Use **Questions** to jump between examples or finish early. Speaking tasks request microphone access only when you press **Begin**. Practice is ungraded and kept in memory; finishing, reloading or closing the app clears it.
 
 `public/practice/paper.json` indexes the examples. Each question has its own file in `public/practice/questions/`. See [delivery](adr/002-question-delivery.md), [audio](adr/003-audio-lifecycle.md) and [live attempt isolation](adr/001-practice-and-live-attempts.md) for the design decisions.
 
@@ -71,10 +71,11 @@ All except `RUST_LOG` are read at build time: the process environment first, the
 | -------------- | -------------------------------- | --------------------------------------- | --------------------------- | -------------------------------------------------------------------------------- |
 | `ENVIRONMENT`  | no                               | `production`                            | Process environment, `.env` | `development`, `staging` or `production`. Read by `build.rs` and Vite.           |
 | `SENTRY_DSN`   | unless `ENVIRONMENT=development` | empty                                   | Process environment, `.env` | Sentry project DSN, baked in with `env!`. Empty disables Sentry in development.  |
-| `AUTH_API_URL` | unless `ENVIRONMENT=development` | `http://127.0.0.1:13001` in development | Process environment, `.env` | Auth API origin, baked into the native app by `build.rs`. Must match deployment. |
+| `EXAMS_API_URL` | live staging and production | `http://127.0.0.1:13001` in development | Process environment, `.env` | Exams API origin without `/api/v1`. Must match deployment. |
+| `MOCK_DATA` | no | `false` | Process environment, `.env` | Only `true` enables bundled practice instead of live delivery. Rebuild after changing. |
 | `RUST_LOG`     | no                               | `info`                                  | Process environment         | Read at runtime. Filters what reaches stdout (development) and Sentry.           |
 
-The web app opens `fcc-exam-platform://<auth-api-host>/connect?code=<one-time-code>`. The native app validates the host against its build configuration and exchanges the code only at its configured API. The browser button opens `http://127.0.0.1:13003` in development, `https://exam-platform.freecodecamp.dev` in staging, or `https://exam-platform.freecodecamp.org` in production.
+The web app opens `fcc-exam-platform://<exams-api-host>/connect?code=<one-time-code>`. The native app validates the host against its build configuration and exchanges the code only at its configured API. The browser button opens `http://127.0.0.1:13003` in development, `https://exams.freecodecamp.dev` in staging, or `https://exams.freecodecamp.org` in production.
 
 For local testing, run `bun run dev seed cdb` and `bun run dev wapp` in the Exam Platform repository. Launch the desktop app once to register the protocol on Linux or Windows, then register for the sample exam in a browser on the same OS. On macOS, install the app bundle to register the scheme.
 
@@ -92,7 +93,7 @@ For local testing, run `bun run dev seed cdb` and `bun run dev wapp` in the Exam
 
 dApp requires the latest release for its environment on open, before redeeming a launch code, and before starting an attempt. It reads `https://exam-platform-downloads.freecodecamp.org/<env>/latest.json`, falling back to the newest `<env>/` release in GitHub. `plugins.updater.pubkey` in `backend/tauri.conf.json` must be the public key for `TAURI_SIGNING_PRIVATE_KEY`.
 
-`AUTH_API_URL` is set by `build.yml` from the environment: `https://auth-api.freecodecamp.dev` (staging), `https://auth-api.freecodecamp.org` (production).
+`EXAMS_API_URL` is set by `build.yml` from the environment: `https://exams-api.freecodecamp.dev` (staging), `https://exams-api.freecodecamp.org` (production).
 
 Repository secrets:
 
