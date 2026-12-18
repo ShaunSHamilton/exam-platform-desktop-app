@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   lint-pr-title:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     permissions:
       pull-requests: read
     steps:
