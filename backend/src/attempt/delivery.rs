@@ -4,6 +4,7 @@ use reqwest::{Method, RequestBuilder, Response, StatusCode, header::CONTENT_TYPE
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, State, Webview, ipc::JavaScriptChannelId};
+use tracing::Instrument;
 
 use super::{
     Attempt, Desktop, View,
@@ -198,6 +199,36 @@ pub async fn deliver(
     operation: Operation,
     captured: Option<JavaScriptChannelId>,
 ) -> Result<Reply, u16> {
+    let (kind, event) = match &operation {
+        Operation::Event { event } => ("event", event),
+        Operation::Screenshot { event } => ("screenshot", event),
+        _ => return deliver_inner(app, desktop, webview, operation, captured).await,
+    };
+    let span =
+        tracing::debug_span!(target: "proctoring", "report", kind, trigger = ?event.trigger());
+    async move {
+        let started = Instant::now();
+        let result = deliver_inner(app, desktop, webview, operation, captured).await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        match &result {
+            Ok(_) => tracing::debug!(target: "proctoring", elapsed_ms, "sent"),
+            Err(status) => {
+                tracing::debug!(target: "proctoring", status, elapsed_ms, "report failed")
+            }
+        }
+        result
+    }
+    .instrument(span)
+    .await
+}
+
+async fn deliver_inner(
+    app: AppHandle,
+    desktop: State<'_, Desktop>,
+    webview: Webview,
+    operation: Operation,
+    captured: Option<JavaScriptChannelId>,
+) -> Result<Reply, u16> {
     let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
     let attempt = desktop.attempt.lock().await;
     let View::Exam { deadline } = attempt.view else {
@@ -220,16 +251,17 @@ pub async fn deliver(
     let submitting = matches!(expected, Expected::Submission);
     let submission_guard = submitting.then_some(attempt);
     let request = if let Expected::Screenshot(size) = expected {
-        let bytes = proctoring::capture(size)
+        let shot = proctoring::capture(size)
             .await
             .map_err(|status| status.as_u16())?;
+        tracing::debug!(target: "proctoring", width = shot.width, height = shot.height, bytes = shot.bytes.len(), "captured JPEG");
         if let Some(captured) = captured {
             let _ = captured.send(());
         }
         if desktop.attempt.lock().await.token.as_ref() != Some(&token) {
             return Err(StatusCode::UNAUTHORIZED.as_u16());
         }
-        request.body(bytes)
+        request.body(shot.bytes)
     } else {
         request
     };

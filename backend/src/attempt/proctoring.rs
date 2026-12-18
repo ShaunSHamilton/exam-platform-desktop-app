@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-enum Trigger {
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(super) enum Trigger {
     WindowFocus,
     QuestionNavigation,
     QuestionSubmission,
@@ -33,7 +33,7 @@ pub struct Event {
 }
 
 impl Event {
-    fn trigger(&self) -> Trigger {
+    pub(super) fn trigger(&self) -> Trigger {
         match self.details {
             Details::WindowFocus { .. } => Trigger::WindowFocus,
             Details::QuestionNavigation { .. } => Trigger::QuestionNavigation,
@@ -109,7 +109,13 @@ impl Policy {
     }
 }
 
-fn jpeg(frame: RgbaImage, size: Size) -> Option<Vec<u8>> {
+pub(super) struct Screenshot {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn jpeg(frame: RgbaImage, size: Size) -> Option<Screenshot> {
     let image = DynamicImage::ImageRgba8(frame);
     let image = if image.width() > size.max_width || image.height() > size.max_height {
         image.thumbnail(size.max_width, size.max_height)
@@ -120,10 +126,14 @@ fn jpeg(frame: RgbaImage, size: Size) -> Option<Vec<u8>> {
     JpegEncoder::new_with_quality(&mut bytes, 80)
         .encode_image(&image.to_rgb8())
         .ok()?;
-    Some(bytes)
+    Some(Screenshot {
+        bytes,
+        width: image.width(),
+        height: image.height(),
+    })
 }
 
-pub(super) async fn capture(size: Size) -> Result<Vec<u8>, StatusCode> {
+pub(super) async fn capture(size: Size) -> Result<Screenshot, StatusCode> {
     static CAPTURES: Semaphore = Semaphore::const_new(2);
     let permit = CAPTURES
         .try_acquire()
@@ -161,9 +171,10 @@ mod tests {
             (200, 400, (36, 72)),
             (40, 30, (40, 30)),
         ] {
-            let bytes = jpeg(RgbaImage::new(w, h), size).unwrap();
+            let shot = jpeg(RgbaImage::new(w, h), size).unwrap();
+            assert_eq!((shot.width, shot.height), expected);
             let image =
-                image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+                image::load_from_memory_with_format(&shot.bytes, image::ImageFormat::Jpeg).unwrap();
             assert_eq!(image.dimensions(), expected);
         }
     }
