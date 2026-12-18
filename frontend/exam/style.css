@@ -16,9 +16,8 @@ main:has(.exam) {
   max-width: none;
 }
 
-:is(.exam, .summary) *,
 .exam,
-.summary {
+.exam * {
   box-sizing: border-box;
 }
 
@@ -31,12 +30,11 @@ main:has(.exam) {
   line-height: 1.55;
 }
 
-.exam :is(p, h2, h3, ol, fieldset),
-.summary :is(p, dl, dd) {
+.exam :is(p, h2, h3, ol, fieldset) {
   margin: 0;
 }
 
-:is(.exam, .summary) button {
+.exam button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -68,7 +66,6 @@ button.primary:enabled:hover {
   border-top: 1px solid var(--line);
 }
 .bar,
-.summary footer,
 .overview footer {
   display: flex;
   align-items: center;
@@ -152,8 +149,7 @@ button.primary:enabled:hover {
   font-weight: 600;
   font-size: 1.125rem;
 }
-.exam-head img,
-.summary img {
+.exam-head img {
   outline: 1px solid var(--line);
   border-radius: 20%;
 }
@@ -549,32 +545,9 @@ button.stop-recording:enabled:hover {
   background: var(--accent);
   width: 48%;
 }
-.overview footer,
-.summary footer {
+.overview footer {
   justify-content: flex-end;
   margin-top: 1.5rem;
-}
-
-.summary {
-  width: min(27rem, 100%);
-}
-.summary h1 {
-  margin-top: 1rem;
-}
-.summary p {
-  color: var(--secondary);
-}
-.summary dl {
-  margin-block: 1.3rem;
-}
-.summary dl div {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid var(--line);
-}
-.summary dd {
-  font-variant-numeric: tabular-nums;
 }
 
 @media (min-width: 50rem) {

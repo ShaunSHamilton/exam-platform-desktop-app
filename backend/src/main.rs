@@ -52,10 +52,6 @@ fn main() -> ExitCode {
         .setup(|app| {
             app.manage(attempt::Desktop::new()?);
             app.manage(update::Updates::new()?);
-            if attempt::mock_data() {
-                update::spawn_check(app.handle());
-                return Ok(());
-            }
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if let Err(err) = app.deep_link().register_all() {
                 tracing::warn!(%err, "could not register desktop links");

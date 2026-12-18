@@ -5,11 +5,9 @@ import type { Paper } from "./model";
 export function LoadPaper({
   api,
   children,
-  onExit,
 }: {
   api: ExamApi;
   children: (paper: Paper) => ReactNode;
-  onExit?: () => void;
 }) {
   const [paper, setPaper] = useState<Paper>();
   const [error, setError] = useState(false);
@@ -38,7 +36,6 @@ export function LoadPaper({
     <>
       <p role="alert">Could not load the exam.</p>
       <button onClick={() => setRetry((n) => n + 1)}>Try again</button>
-      {onExit && <button onClick={onExit}>Back</button>}
     </>
   );
 }

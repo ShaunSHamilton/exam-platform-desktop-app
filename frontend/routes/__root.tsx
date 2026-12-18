@@ -1,14 +1,13 @@
 import { createRootRoute, Outlet } from "@tanstack/react-router";
-import { useRef, useState } from "react";
-import { AttemptProvider, useAttempt } from "../attempt";
-import { Practice } from "../practice/practice";
+import { useRef } from "react";
+import { AttemptProvider } from "../attempt";
 import { UpdateGate } from "../update";
 
 export const Route = createRootRoute({
   component: RootLayout,
 });
 
-function SettingsMenu({ practice }: { practice?: () => void }) {
+function SettingsMenu() {
   const drawer = useRef<HTMLDialogElement>(null);
 
   return (
@@ -50,37 +49,7 @@ function SettingsMenu({ practice }: { practice?: () => void }) {
             </label>
           ))}
         </fieldset>
-        {practice && (
-          <button
-            className="practice-link"
-            onClick={() => {
-              drawer.current?.close();
-              practice();
-            }}
-          >
-            Practice exam
-          </button>
-        )}
       </dialog>
-    </>
-  );
-}
-
-function Screen() {
-  const { view } = useAttempt();
-  const [practice, setPractice] = useState(false);
-  const mock = view.page === "home" && view.mock;
-  const openPractice = mock && !practice ? () => setPractice(true) : undefined;
-  return (
-    <>
-      <SettingsMenu practice={openPractice} />
-      {openPractice ? (
-        <button onClick={openPractice}>Open practice exam</button>
-      ) : mock ? (
-        <Practice onExit={() => setPractice(false)} />
-      ) : (
-        <Outlet />
-      )}
     </>
   );
 }
@@ -90,7 +59,8 @@ function RootLayout() {
     <main>
       <UpdateGate>
         <AttemptProvider>
-          <Screen />
+          <SettingsMenu />
+          <Outlet />
         </AttemptProvider>
       </UpdateGate>
     </main>

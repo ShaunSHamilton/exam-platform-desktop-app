@@ -20,7 +20,6 @@ export type Section = { title: string; ids: string[] };
 export type Paper = {
   title: string;
   sections: Section[];
-  minutes: number;
   finishLabel: string;
   proctoring?: Proctoring;
   statuses?: Record<string, Completion>;
@@ -86,7 +85,7 @@ export type Progress = {
 export type Delivery = { item: Question; progress: Progress };
 export type Completion = "empty" | "partial" | "answered";
 
-export function fieldCount(task: Extract<Task, { kind: "fields" | "gaps" | "write" }>) {
+function fieldCount(task: Extract<Task, { kind: "fields" | "gaps" | "write" }>) {
   if (task.kind === "gaps") return task.lines.reduce((n, line) => n + line.gaps.length, 0);
   return task.kind === "fields" ? task.fields.length : 1;
 }

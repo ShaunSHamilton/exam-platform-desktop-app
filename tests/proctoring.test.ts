@@ -3,7 +3,6 @@ import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
 import { Reports } from "../frontend/exam/proctoring/reports";
-import { practiceApi } from "../frontend/practice/service";
 
 const focus = { kind: "WindowFocus", focused: false } as const;
 const navigation = { kind: "QuestionNavigation", toQuestionId: "b" } as const;
@@ -137,15 +136,4 @@ test("failed submission resumes monitoring on the same attempt", async () => {
   await expect(reports.submit()).rejects.toMatchObject({ status: 503 });
   reports.signal("a", focus);
   expect(requests).toEqual(["submit", "event"]);
-});
-
-test("practice never sends events or captures a display", async () => {
-  const api = practiceApi(async () => {
-    throw new Error("Unexpected network request");
-  });
-  const event = { ...focus, at: 123, questionId: "a" };
-  await api.report("event", event);
-  await api.report("screenshot", event);
-  await api.submit();
-  await expect(api.report("event", event)).rejects.toMatchObject({ status: 409 });
 });

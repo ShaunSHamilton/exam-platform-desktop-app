@@ -1,10 +1,10 @@
-//! Bakes `ENVIRONMENT` and `SENTRY_DSN` into the binary, as Vite does for the frontend: dApp
+//! Bakes service URLs, `ENVIRONMENT` and `SENTRY_DSN` into the binary: dApp
 //! runs on candidate machines, so there is no deployment environment to read at runtime.
 //! `ENVIRONMENT` defaults to `production`. Process env wins over `../.env`, so CI can inject
 //! values without a file.
 use std::{collections::HashMap, env};
 
-const KEYS: [&str; 4] = ["ENVIRONMENT", "SENTRY_DSN", "EXAMS_API_URL", "MOCK_DATA"];
+const KEYS: [&str; 3] = ["ENVIRONMENT", "SENTRY_DSN", "EXAMS_API_URL"];
 const DEFAULT_ENVIRONMENT: &str = "production";
 const ENVIRONMENTS: [&str; 3] = ["development", "staging", "production"];
 
@@ -48,23 +48,17 @@ fn main() {
         ),
         _ => unreachable!(),
     };
-    let mock_data = get("MOCK_DATA").as_deref() == Some("true");
-    let exams_api = if mock_data {
+    let exams_api = get("EXAMS_API_URL").unwrap_or_else(|| {
+        assert!(
+            environment == "development",
+            "EXAMS_API_URL is required when ENVIRONMENT={environment}"
+        );
         api.to_owned()
-    } else {
-        get("EXAMS_API_URL").unwrap_or_else(|| {
-            assert!(
-                environment == "development",
-                "EXAMS_API_URL is required when ENVIRONMENT={environment}"
-            );
-            api.to_owned()
-        })
-    };
+    });
     assert!(
         environment == "development" || exams_api == api,
         "EXAMS_API_URL does not match ENVIRONMENT"
     );
-    println!("cargo:rustc-env=MOCK_DATA={mock_data}");
     println!("cargo:rustc-env=EXAMS_API_URL={exams_api}");
     println!("cargo:rustc-env=WEB_APP_URL={web}");
     println!("cargo:rustc-env=ENVIRONMENT={environment}");

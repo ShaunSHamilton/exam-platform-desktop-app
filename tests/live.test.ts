@@ -137,6 +137,14 @@ test("live audio preserves bytes, MIME type, turn and last play", async () => {
   ]);
 });
 
+test("missing and malformed play counts are rejected", async () => {
+  const signal = new AbortController().signal;
+  for (const remaining of [null, "", "many", "-1", "1.5"]) {
+    mockIPC(() => ({ kind: "audio", bytes: [1], mime: "audio/webm", remaining }));
+    await expect(liveApi.play("id", "clip", signal)).rejects.toMatchObject({ status: 502 });
+  }
+});
+
 test("proctoring passes only the signal to native delivery, not image data", async () => {
   const event = {
     kind: "QuestionNavigation" as const,
@@ -167,9 +175,11 @@ test("proctoring passes only the signal to native delivery, not image data", asy
   ]);
 });
 
-test("live delivery errors never fall back to local practice", async () => {
-  mockIPC(() => Promise.reject(409));
-  await expect(liveApi.paper()).rejects.toMatchObject({ status: 409 });
-  await expect(liveApi.question("writing")).rejects.toMatchObject({ status: 409 });
-  await expect(liveApi.submit()).rejects.toMatchObject({ status: 409 });
+test("exam requests propagate conflicts and service outages", async () => {
+  for (const status of [409, 503]) {
+    mockIPC(() => Promise.reject(status));
+    await expect(liveApi.paper()).rejects.toMatchObject({ status });
+    await expect(liveApi.question("writing")).rejects.toMatchObject({ status });
+    await expect(liveApi.submit()).rejects.toMatchObject({ status });
+  }
 });

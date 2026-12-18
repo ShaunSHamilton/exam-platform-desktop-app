@@ -26,10 +26,6 @@ struct Credentials {
     expires_in: u64,
 }
 
-pub fn mock_data() -> bool {
-    env!("MOCK_DATA") == "true"
-}
-
 fn remaining_ms<S: Serializer>(deadline: &Instant, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_u128(
         deadline
@@ -38,12 +34,11 @@ fn remaining_ms<S: Serializer>(deadline: &Instant, serializer: S) -> Result<S::O
     )
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(tag = "page", rename_all = "lowercase")]
 pub enum View {
-    Home {
-        mock: bool,
-    },
+    #[default]
+    Home,
     Ready,
     Exam {
         #[serde(rename = "remainingMs", serialize_with = "remaining_ms")]
@@ -52,12 +47,6 @@ pub enum View {
     Error {
         message: &'static str,
     },
-}
-
-impl Default for View {
-    fn default() -> Self {
-        Self::Home { mock: mock_data() }
-    }
 }
 
 #[derive(Default)]

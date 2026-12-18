@@ -26,13 +26,11 @@ export function monitored(config: Proctoring) {
 
 export function ProctorNotice({
   config,
-  live,
   deadline,
   onExpire,
   accept,
 }: {
   config: Proctoring;
-  live: boolean;
   deadline: number;
   onExpire: (expired: boolean) => void;
   accept: () => void;
@@ -44,11 +42,10 @@ export function ProctorNotice({
       <p>Your exam timer is running. Monitoring begins when you continue.</p>
       <Countdown deadline={deadline} onExpire={onExpire} />
       <ul>
-        {!live && <li>Practice does not take screenshots or upload events.</li>}
-        {live && !!config.events?.length && (
+        {!!config.events?.length && (
           <li>The exam service receives {config.events.map((kind) => labels[kind]).join(", ")}.</li>
         )}
-        {live && screenshots.length > 0 && (
+        {screenshots.length > 0 && (
           <li>
             The exam service receives screenshots of your entire primary display on{" "}
             {screenshots.map((kind) => labels[kind]).join(", ")}. Close private windows and
@@ -73,11 +70,9 @@ export function ProctorNotice({
 export function ProctoringControls({
   reports,
   questionId,
-  live,
 }: {
   reports: Reports;
   questionId: string;
-  live: boolean;
 }) {
   const { config } = reports;
   const [focusError, setFocusError] = useState(false);
@@ -110,9 +105,7 @@ export function ProctoringControls({
       <div className="monitoring">
         <span>Monitoring on</span>
         {focusError && <span role="alert">Could not monitor window focus.</span>}
-        {config.monitors && (
-          <Displays allowDisable={config.monitors === "AllowDisable"} live={live} />
-        )}
+        {config.monitors && <Displays allowDisable={config.monitors === "AllowDisable"} />}
       </div>
       {(config.webcam === true || config.faceDetection === true) && (
         <Camera

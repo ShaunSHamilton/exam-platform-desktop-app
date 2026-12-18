@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 type View =
-  | { page: "home"; mock: boolean }
+  | { page: "home" }
   | { page: "error"; message: string }
   | { page: "ready" }
   | { page: "exam"; remainingMs: number };

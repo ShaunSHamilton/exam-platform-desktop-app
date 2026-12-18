@@ -14,11 +14,10 @@ type SittingProps = {
   api: ExamApi;
   paper: Paper;
   deadline: number;
-  live?: boolean;
-  onFinish: (statuses: Statuses) => void;
+  onFinish: () => Promise<void>;
 };
 
-export function ExamSession({ api, paper, deadline, onFinish, live = false }: SittingProps) {
+export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
   const [accepted, setAccepted] = useState(false);
   const [reportError, setReportError] = useState(false);
   const [reports] = useState(
@@ -33,7 +32,6 @@ export function ExamSession({ api, paper, deadline, onFinish, live = false }: Si
     return (
       <ProctorNotice
         config={reports.config}
-        live={live}
         deadline={deadline}
         onExpire={setExpired}
         accept={() => setAccepted(true)}
@@ -47,9 +45,7 @@ export function ExamSession({ api, paper, deadline, onFinish, live = false }: Si
           <img src="/logo.svg" alt="" width="30" height="30" />
           <strong>{paper.title}</strong>
           <Countdown deadline={deadline} onExpire={setExpired} />
-          {accepted && !expired && (
-            <ProctoringControls reports={reports} questionId={id} live={live} />
-          )}
+          {accepted && !expired && <ProctoringControls reports={reports} questionId={id} />}
         </div>
         {reportError && (
           <p className="report-error" role="alert">
@@ -75,7 +71,7 @@ export function ExamSession({ api, paper, deadline, onFinish, live = false }: Si
           }
           if (target === "finish") {
             await reports.submit();
-            onFinish(next);
+            await onFinish();
           } else {
             setStatuses(next);
             setIndex(target);

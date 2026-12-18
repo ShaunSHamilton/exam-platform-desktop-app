@@ -136,11 +136,6 @@ dialog header button:hover,
   background: var(--muted);
 }
 
-.practice-link {
-  margin-top: 1.5rem;
-  width: 100%;
-}
-
 .launch-code {
   display: grid;
   gap: 0.5rem;

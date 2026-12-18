@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { availableMonitors, currentMonitor, primaryMonitor } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 
-export function Displays({ allowDisable, live }: { allowDisable: boolean; live: boolean }) {
+export function Displays({ allowDisable }: { allowDisable: boolean }) {
   const [count, setCount] = useState<number>();
   const [options, setOptions] = useState<string[]>([]);
   const [disabled, setDisabled] = useState(false);
@@ -16,7 +16,7 @@ export function Displays({ allowDisable, live }: { allowDisable: boolean; live: 
       try {
         const monitors = await availableMonitors();
         const names: string[] = [];
-        if (allowDisable && live && !disabled && monitors.length > 1) {
+        if (allowDisable && !disabled && monitors.length > 1) {
           const [primary, current] = await Promise.all([primaryMonitor(), currentMonitor()]);
           for (const { name } of monitors) {
             if (
@@ -40,7 +40,7 @@ export function Displays({ allowDisable, live }: { allowDisable: boolean; live: 
       stopped = true;
       clearTimeout(timer);
     };
-  }, [allowDisable, live, disabled]);
+  }, [allowDisable, disabled]);
 
   async function change(name?: string) {
     setBusy(true);
