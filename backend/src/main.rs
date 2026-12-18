@@ -8,6 +8,8 @@ use tauri::Manager;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 mod attempt;
+#[cfg(target_os = "linux")]
+mod microphone;
 mod update;
 
 fn main() -> ExitCode {
@@ -26,7 +28,11 @@ fn main() -> ExitCode {
     };
     let _sentry = runtime::telemetry::init(runtime::release!(), &telemetry);
 
-    let app = match tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_permission_request(microphone::permission);
+
+    let app = match builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();

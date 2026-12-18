@@ -18,7 +18,12 @@ export async function captureTurn(
   let abort: () => void = () => {};
   try {
     signal.throwIfAborted();
-    const mic = new MediaRecorder(stream);
+    // mp4 with opus has been tested on Ubuntu and allows recording.
+    // Leaving unset and getting the default did not work.
+    const mimeType = ["audio/mp4;codecs=opus"].find((type) =>
+      MediaRecorder.isTypeSupported(type),
+    );
+    const mic = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     recorder = mic;
     const chunks: Blob[] = [];
     return await new Promise<Blob>((resolve, reject) => {
