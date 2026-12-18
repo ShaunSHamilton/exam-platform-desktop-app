@@ -1,0 +1,191 @@
+use std::time::Duration;
+
+use image::{DynamicImage, RgbaImage, codecs::jpeg::JpegEncoder};
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::Semaphore;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(super) enum Trigger {
+    WindowFocus,
+    QuestionNavigation,
+    QuestionSubmission,
+    FaceLost,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all_fields(deserialize = "camelCase"))]
+enum Details {
+    WindowFocus { focused: bool },
+    QuestionNavigation { to_question_id: String },
+    QuestionSubmission,
+    FaceLost,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase"))]
+pub struct Event {
+    at: u64,
+    question_id: String,
+    #[serde(flatten)]
+    details: Details,
+}
+
+impl Event {
+    pub(super) fn trigger(&self) -> Trigger {
+        match self.details {
+            Details::WindowFocus { .. } => Trigger::WindowFocus,
+            Details::QuestionNavigation { .. } => Trigger::QuestionNavigation,
+            Details::QuestionSubmission => Trigger::QuestionSubmission,
+            Details::FaceLost => Trigger::FaceLost,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub(super) struct Size {
+    max_width: u32,
+    max_height: u32,
+}
+
+#[derive(Deserialize)]
+struct Screenshots {
+    triggers: Vec<Trigger>,
+    #[serde(flatten)]
+    size: Size,
+}
+
+#[cfg(windows)]
+#[derive(Deserialize)]
+enum MonitorMode {
+    Detect,
+    AllowDisable,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Policy {
+    events: Vec<Trigger>,
+    screenshots: Option<Screenshots>,
+    face_detection: bool,
+    #[cfg(windows)]
+    monitors: Option<MonitorMode>,
+}
+
+impl Policy {
+    #[cfg(windows)]
+    pub fn allow_disable(&self) -> bool {
+        matches!(self.monitors, Some(MonitorMode::AllowDisable))
+    }
+
+    pub fn from_paper(paper: &Value) -> Result<Self, StatusCode> {
+        let Some(config) = paper.get("proctoring") else {
+            return Ok(Self::default());
+        };
+        let policy: Self =
+            serde_json::from_value(config.clone()).map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if let Some(shots) = &policy.screenshots
+            && (!(1..=3840).contains(&shots.size.max_width)
+                || !(1..=3840).contains(&shots.size.max_height))
+        {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        Ok(policy)
+    }
+
+    pub fn reports(&self, event: &Event) -> bool {
+        matches!(
+            event.trigger(),
+            Trigger::WindowFocus | Trigger::QuestionNavigation
+        ) && self.events.contains(&event.trigger())
+    }
+
+    pub fn screenshot(&self, event: &Event) -> Option<Size> {
+        let shots = self.screenshots.as_ref()?;
+        let trigger = event.trigger();
+        (shots.triggers.contains(&trigger) && (trigger != Trigger::FaceLost || self.face_detection))
+            .then_some(shots.size)
+    }
+}
+
+pub(super) struct Screenshot {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn jpeg(frame: RgbaImage, size: Size) -> Option<Screenshot> {
+    let image = DynamicImage::ImageRgba8(frame);
+    let image = if image.width() > size.max_width || image.height() > size.max_height {
+        image.thumbnail(size.max_width, size.max_height)
+    } else {
+        image
+    };
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 80)
+        .encode_image(&image.to_rgb8())
+        .ok()?;
+    Some(Screenshot {
+        bytes,
+        width: image.width(),
+        height: image.height(),
+    })
+}
+
+pub(super) async fn capture(size: Size) -> Result<Screenshot, StatusCode> {
+    static CAPTURES: Semaphore = Semaphore::const_new(2);
+    let permit = CAPTURES
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        let displays = xcap::Monitor::all().ok()?;
+        let primary = displays
+            .iter()
+            .find(|m| displays.len() == 1 || m.is_primary().unwrap_or(false))?;
+        jpeg(primary.capture_image().ok()?, size)
+    });
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::GenericImageView;
+    use serde_json::json;
+
+    #[test]
+    fn bounds_screenshots_without_upscaling_or_stretching() {
+        let size = Size {
+            max_width: 128,
+            max_height: 72,
+        };
+        for (w, h, expected) in [
+            (400, 200, (128, 64)),
+            (200, 400, (36, 72)),
+            (40, 30, (40, 30)),
+        ] {
+            let shot = jpeg(RgbaImage::new(w, h), size).unwrap();
+            assert_eq!((shot.width, shot.height), expected);
+            let image =
+                image::load_from_memory_with_format(&shot.bytes, image::ImageFormat::Jpeg).unwrap();
+            assert_eq!(image.dimensions(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_dimensions() {
+        for width in [0, -1, 3841] {
+            let paper = json!({"proctoring":{"screenshots":{
+                "max_width":width,"max_height":360,"triggers":["QuestionSubmission"]
+            }}});
+            assert!(Policy::from_paper(&paper).is_err());
+        }
+    }
+}

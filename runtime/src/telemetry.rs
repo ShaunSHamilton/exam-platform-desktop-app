@@ -93,7 +93,10 @@ pub fn init(release: &'static str, telemetry: &Telemetry) -> Option<ClientInitGu
 
     let stdio = if telemetry.environment.is_development() {
         tracing_subscriber::fmt::layer()
-            .with_filter(env_filter())
+            .with_filter(
+                EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| EnvFilter::new("info,proctoring=debug")),
+            )
             .boxed()
     } else {
         tracing_subscriber::fmt::layer()

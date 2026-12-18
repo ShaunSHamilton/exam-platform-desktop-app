@@ -1,10 +1,10 @@
-//! Bakes `ENVIRONMENT` and `SENTRY_DSN` into the binary, as Vite does for the frontend: dApp
+//! Bakes service URLs, `ENVIRONMENT` and `SENTRY_DSN` into the binary: dApp
 //! runs on candidate machines, so there is no deployment environment to read at runtime.
 //! `ENVIRONMENT` defaults to `production`. Process env wins over `../.env`, so CI can inject
 //! values without a file.
 use std::{collections::HashMap, env};
 
-const KEYS: [&str; 3] = ["ENVIRONMENT", "SENTRY_DSN", "AUTH_API_URL"];
+const KEYS: [&str; 3] = ["ENVIRONMENT", "SENTRY_DSN", "EXAMS_API_URL"];
 const DEFAULT_ENVIRONMENT: &str = "production";
 const ENVIRONMENTS: [&str; 3] = ["development", "staging", "production"];
 
@@ -39,27 +39,27 @@ fn main() {
     let (api, web) = match environment.as_str() {
         "development" => ("http://127.0.0.1:13001", "http://127.0.0.1:13003"),
         "staging" => (
-            "https://auth-api.freecodecamp.dev",
-            "https://exam-platform.freecodecamp.dev",
+            "https://exams-api.freecodecamp.dev",
+            "https://exams.freecodecamp.dev",
         ),
         "production" => (
-            "https://auth-api.freecodecamp.org",
-            "https://exam-platform.freecodecamp.org",
+            "https://exams-api.freecodecamp.org",
+            "https://exams.freecodecamp.org",
         ),
         _ => unreachable!(),
     };
-    let auth_api = get("AUTH_API_URL").unwrap_or_else(|| {
+    let exams_api = get("EXAMS_API_URL").unwrap_or_else(|| {
         assert!(
             environment == "development",
-            "AUTH_API_URL is required when ENVIRONMENT={environment}"
+            "EXAMS_API_URL is required when ENVIRONMENT={environment}"
         );
         api.to_owned()
     });
     assert!(
-        environment == "development" || auth_api == api,
-        "AUTH_API_URL does not match ENVIRONMENT"
+        environment == "development" || exams_api == api,
+        "EXAMS_API_URL does not match ENVIRONMENT"
     );
-    println!("cargo:rustc-env=AUTH_API_URL={auth_api}");
+    println!("cargo:rustc-env=EXAMS_API_URL={exams_api}");
     println!("cargo:rustc-env=WEB_APP_URL={web}");
     println!("cargo:rustc-env=ENVIRONMENT={environment}");
     println!("cargo:rustc-env=SENTRY_DSN={sentry_dsn}");

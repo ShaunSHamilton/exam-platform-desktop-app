@@ -1,0 +1,165 @@
+use reqwest::header::AUTHORIZATION;
+use serde_json::json;
+
+use super::*;
+
+#[test]
+fn delivery_is_scoped_to_the_configured_desktop_attempt() {
+    let desktop = Desktop::new().unwrap();
+    let cases = [
+        (json!({"kind":"paper"}), Method::GET, "paper", None, None),
+        (
+            json!({"kind":"question","id":"a/b?#%"}),
+            Method::GET,
+            "questions/a%2Fb%3F%23%25",
+            None,
+            None,
+        ),
+        (
+            json!({"kind":"save","id":"q","answer":{"kind":"text"}}),
+            Method::PUT,
+            "questions/q/answer",
+            Some(br#"{"kind":"text"}"#.as_slice()),
+            Some("application/json"),
+        ),
+        (
+            json!({"kind":"play","id":"q","src":"clip"}),
+            Method::POST,
+            "questions/q/plays",
+            Some(b"clip".as_slice()),
+            None,
+        ),
+        (
+            json!({"kind":"record","id":"q","part":1,"mime":"audio/webm","bytes":[0,255]}),
+            Method::PUT,
+            "questions/q/recordings/1",
+            Some(b"\x00\xff".as_slice()),
+            Some("audio/webm"),
+        ),
+        (
+            json!({"kind":"recording","id":"q","part":1}),
+            Method::GET,
+            "questions/q/recordings/1",
+            None,
+            None,
+        ),
+        (
+            json!({"kind":"pass","id":"q","part":0}),
+            Method::PUT,
+            "questions/q/passes/0",
+            None,
+            None,
+        ),
+        (
+            json!({"kind":"submit"}),
+            Method::POST,
+            "submission",
+            None,
+            None,
+        ),
+    ];
+    for (operation, method, path, body, mime) in cases {
+        let (request, _) = desktop
+            .delivery_request(
+                serde_json::from_value(operation).unwrap(),
+                "test-token",
+                &Policy::default(),
+            )
+            .unwrap();
+        let request = request.build().unwrap();
+        assert_eq!(request.method(), method);
+        assert_eq!(request.url().origin(), desktop.api.origin());
+        assert_eq!(
+            request.url().path(),
+            format!("/api/v1/desktop/attempt/{path}")
+        );
+        assert_eq!(request.headers()[AUTHORIZATION], "Bearer test-token");
+        assert_eq!(request.body().and_then(|body| body.as_bytes()), body);
+        assert_eq!(
+            request
+                .headers()
+                .get(CONTENT_TYPE)
+                .map(|v| v.to_str().unwrap()),
+            mime
+        );
+    }
+}
+
+#[test]
+fn proctoring_uses_only_the_paper_permissions_and_exam_origin() {
+    let desktop = Desktop::new().unwrap();
+    let policy = Policy::from_paper(&json!({"proctoring": {
+        "events": ["WindowFocus"],
+        "screenshots": {"triggers":["QuestionNavigation", "FaceLost"], "max_width":640, "max_height":360}
+    }})).unwrap();
+    let focus = json!({"kind":"WindowFocus", "at":123, "questionId":"q", "focused":false});
+    let navigation =
+        json!({"kind":"QuestionNavigation", "at":456, "questionId":"q", "toQuestionId":"a&b"});
+    let build = |kind: &str, event: &Value, policy: &Policy| {
+        let operation = serde_json::from_value(json!({"kind":kind,"event":event})).unwrap();
+        desktop
+            .delivery_request(operation, "test-token", policy)
+            .map(|(req, _)| req.build().unwrap())
+    };
+    assert!(build("event", &focus, &Policy::default()).is_err());
+    assert!(build("screenshot", &navigation, &Policy::default()).is_err());
+    assert!(build("screenshot", &focus, &policy).is_err());
+    assert!(build("event", &navigation, &policy).is_err());
+    assert!(
+        build(
+            "screenshot",
+            &json!({"kind":"FaceLost", "at":1, "questionId":"q"}),
+            &policy
+        )
+        .is_err()
+    );
+    let report = build("event", &focus, &policy).unwrap();
+    let shot = build("screenshot", &navigation, &policy).unwrap();
+    for req in [&report, &shot] {
+        assert_eq!(req.method(), Method::POST);
+        assert_eq!(req.headers()[AUTHORIZATION], "Bearer test-token");
+        assert_eq!(req.url().origin(), desktop.api.origin());
+    }
+    assert_eq!(report.url().path(), "/api/v1/desktop/attempt/events");
+    assert_eq!(
+        serde_json::from_slice::<Value>(report.body().unwrap().as_bytes().unwrap()).unwrap(),
+        json!({"kind":"WindowFocus", "at":123, "question_id":"q", "focused":false})
+    );
+    assert_eq!(shot.url().path(), "/api/v1/desktop/attempt/screenshots");
+    assert_eq!(shot.headers()[CONTENT_TYPE], "image/jpeg");
+    let query = shot
+        .url()
+        .query_pairs()
+        .collect::<std::collections::HashMap<_, _>>();
+    assert_eq!(query["kind"], "QuestionNavigation");
+    assert_eq!(query["question_id"], "q");
+    assert_eq!(query["to_question_id"], "a&b");
+    assert_eq!(query["at"], "456");
+}
+
+#[test]
+fn snake_case_paper_enables_face_and_monitor_features() {
+    let policy = Policy::from_paper(&json!({"proctoring": {
+        "face_detection": true,
+        "monitors": "AllowDisable",
+        "screenshots": {"triggers":["FaceLost", "QuestionSubmission"], "max_width":640, "max_height":360}
+    }})).unwrap();
+    #[cfg(windows)]
+    assert!(policy.allow_disable());
+    for kind in ["FaceLost", "QuestionSubmission"] {
+        let event = serde_json::from_value(json!({"kind":kind, "at":1, "questionId":"q"})).unwrap();
+        assert!(policy.screenshot(&event).is_some());
+    }
+}
+
+#[test]
+fn question_ids_cannot_remove_path_segments() {
+    let desktop = Desktop::new().unwrap();
+    for id in ["", ".", ".."] {
+        let operation = Operation::Question { id: id.into() };
+        assert!(matches!(
+            desktop.delivery_request(operation, "test-token", &Policy::default()),
+            Err(StatusCode::BAD_REQUEST)
+        ));
+    }
+}

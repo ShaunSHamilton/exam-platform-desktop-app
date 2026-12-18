@@ -22,7 +22,7 @@ function SettingsMenu() {
           <path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" strokeWidth="2" />
         </svg>
       </button>
-      <dialog ref={drawer} aria-labelledby="settings-title" closedby="any">
+      <dialog className="settings" ref={drawer} aria-labelledby="settings-title" closedby="any">
         <header>
           <h2 id="settings-title">Settings</h2>
           <button aria-label="Close settings" onClick={() => drawer.current?.close()}>
@@ -56,15 +56,13 @@ function SettingsMenu() {
 
 function RootLayout() {
   return (
-    <>
-      <SettingsMenu />
-      <main>
-        <UpdateGate>
-          <AttemptProvider>
-            <Outlet />
-          </AttemptProvider>
-        </UpdateGate>
-      </main>
-    </>
+    <main>
+      <UpdateGate>
+        <AttemptProvider>
+          <SettingsMenu />
+          <Outlet />
+        </AttemptProvider>
+      </UpdateGate>
+    </main>
   );
 }

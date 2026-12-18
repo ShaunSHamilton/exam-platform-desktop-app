@@ -1,0 +1,139 @@
+import { expect, test } from "bun:test";
+import { ExamApi, type ExamRequest } from "../frontend/exam/api";
+import type { ProctorSignal } from "../frontend/exam/model";
+import { FacePresence } from "../frontend/exam/proctoring/face";
+import { Reports } from "../frontend/exam/proctoring/reports";
+
+const focus = { kind: "WindowFocus", focused: false } as const;
+const navigation = { kind: "QuestionNavigation", toQuestionId: "b" } as const;
+const signals: ProctorSignal[] = [
+  focus,
+  navigation,
+  { kind: "QuestionSubmission" },
+  { kind: "FaceLost" },
+];
+const screenshots = { maxWidth: 640, maxHeight: 480, triggers: signals.map(({ kind }) => kind) };
+
+function recorder() {
+  const requests: ExamRequest[] = [];
+  const api = new ExamApi(async (request) => {
+    requests.push(request);
+    return new Response();
+  });
+  return { api, requests };
+}
+
+test("an unmonitored paper, a camera preview and display detection never report", async () => {
+  const { api, requests } = recorder();
+  for (const config of [{}, { webcam: true, monitors: "Detect" as const }]) {
+    const reports = new Reports(api, config, () => {});
+    for (const signal of signals) reports.signal("a", signal);
+  }
+  expect(requests).toEqual([]);
+});
+
+test("focus and navigation events and screenshot triggers are independent", async () => {
+  const { api, requests } = recorder();
+  const reports = new Reports(api, { events: ["WindowFocus"], screenshots }, () => {});
+  for (const signal of signals) reports.signal("a", signal);
+  await reports.submit();
+  const at = expect.any(Number);
+  expect(requests).toMatchObject([
+    { kind: "event", event: { ...focus, questionId: "a", at } },
+    { kind: "screenshot", event: { ...focus, questionId: "a", at } },
+    { kind: "screenshot", event: { ...navigation, questionId: "a", at } },
+    { kind: "screenshot", event: { kind: "QuestionSubmission", questionId: "a", at } },
+    { kind: "submit" },
+  ]);
+});
+
+test("face loss requires a prior sighting and sustained absence; recovery rearms it", () => {
+  const presence = new FacePresence();
+  const { api, requests } = recorder();
+  const reports = new Reports(api, { faceDetection: true, screenshots }, () => {});
+  const samples = [
+    false,
+    false,
+    false,
+    true,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+  ];
+  const losses: number[] = [];
+  samples.forEach((present, i) => {
+    if (presence.sample(present)) {
+      losses.push(i);
+      reports.signal("q", { kind: "FaceLost" });
+    }
+  });
+  expect(losses).toEqual([8, 13]);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({
+    kind: "screenshot",
+    event: { kind: "FaceLost", questionId: "q" },
+  });
+});
+
+test("submission waits for pending reports, even on failure, and suspends new ones", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const requests: string[] = [];
+  let failures = 0;
+  const api = new ExamApi(async ({ kind }) => {
+    requests.push(kind);
+    return kind === "event" ? pending.promise : new Response();
+  });
+  const reports = new Reports(api, { events: ["QuestionNavigation"] }, () => failures++);
+  reports.signal("a", navigation);
+  const submission = reports.submit();
+  reports.signal("a", navigation);
+  expect(requests).toEqual(["event"]);
+  pending.resolve(new Response(null, { status: 500 }));
+  await submission;
+  reports.signal("a", navigation);
+  expect(requests).toEqual(["event", "submit"]);
+  expect(failures).toBe(1);
+});
+
+test("navigation waits for the frame but not its upload; submission waits for both", async () => {
+  const upload = Promise.withResolvers<Response>();
+  let captured: (() => void) | undefined;
+  let submitted = false;
+  const api = new ExamApi(async (request) => {
+    if (request.kind === "screenshot") {
+      captured = request.captured;
+      return upload.promise;
+    }
+    submitted = true;
+    return new Response();
+  });
+  const reports = new Reports(api, { screenshots }, () => {});
+  const frame = reports.signal("a", navigation);
+  expect(captured).toBeFunction();
+  captured!();
+  await frame;
+  const submission = reports.submit();
+  expect(submitted).toBe(false);
+  upload.resolve(new Response());
+  await submission;
+  expect(submitted).toBe(true);
+});
+
+test("failed submission resumes monitoring on the same attempt", async () => {
+  const requests: string[] = [];
+  const api = new ExamApi(async ({ kind }) => {
+    requests.push(kind);
+    return new Response(null, { status: kind === "submit" ? 503 : 204 });
+  });
+  const reports = new Reports(api, { events: ["WindowFocus"] }, () => {});
+  await expect(reports.submit()).rejects.toMatchObject({ status: 503 });
+  reports.signal("a", focus);
+  expect(requests).toEqual(["submit", "event"]);
+});

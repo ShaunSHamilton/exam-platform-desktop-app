@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -6,14 +6,15 @@ type View =
   | { page: "home" }
   | { page: "error"; message: string }
   | { page: "ready" }
-  | { page: "exam"; prompt: string };
+  | { page: "exam"; remainingMs: number };
 
-type Action = "open_web_app" | "start" | "submit";
+type Action = "open_web_app" | "connect" | "start";
 
 const AttemptContext = createContext<{
   view: View;
   busy: boolean;
-  run: (action: Action) => Promise<void>;
+  run: (action: Action, args?: InvokeArgs) => Promise<void>;
+  refresh: () => Promise<void>;
 } | null>(null);
 
 export function useAttempt() {
@@ -59,11 +60,11 @@ export function AttemptProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  async function run(action: Action) {
+  async function run(action: Action, args?: InvokeArgs) {
     setBusy(true);
     setError("");
     try {
-      await invoke(action);
+      await invoke(action, args);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -77,7 +78,9 @@ export function AttemptProvider({ children }: { children: ReactNode }) {
     <>
       {message && <p role="alert">{message}</p>}
       {view && (
-        <AttemptContext.Provider value={{ view, busy, run }}>{children}</AttemptContext.Provider>
+        <AttemptContext.Provider value={{ view, busy, run, refresh }}>
+          {children}
+        </AttemptContext.Provider>
       )}
     </>
   );

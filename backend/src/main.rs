@@ -38,9 +38,13 @@ fn main() -> ExitCode {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             attempt::open_web_app,
+            attempt::connect,
             attempt::view,
             attempt::start,
-            attempt::submit,
+            attempt::delivery::deliver,
+            attempt::displays::display_settings,
+            #[cfg(windows)]
+            attempt::displays::disable_display,
             update::update_status,
             update::check_update,
             update::install_update
