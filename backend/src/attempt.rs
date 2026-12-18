@@ -14,6 +14,10 @@ mod proctoring;
 
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
+const INVALID_LINK: &str = "Invalid link. Open the matching desktop app from the web app.";
+const INVALID_CODE: &str = "Invalid launch code. Copy a new code from the web app.";
+const REDEEMED: &str = "Launch code expired or already used. Reconnect from the web app.";
+const IN_PROGRESS: &str = "An exam is already in progress.";
 const SUBMISSION_GRACE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Deserialize)]
@@ -119,11 +123,20 @@ fn launch_code(url: &Url, api: &Url) -> Option<String> {
     }
     let mut pairs = url.query_pairs();
     let (key, code) = pairs.next()?;
-    (key == "code"
-        && pairs.next().is_none()
-        && code.len() == 64
-        && code.bytes().all(|b| b.is_ascii_hexdigit()))
-    .then(|| code.into_owned())
+    (key == "code" && pairs.next().is_none() && valid_code(&code)).then(|| code.into_owned())
+}
+
+fn valid_code(code: &str) -> bool {
+    code.len() == 64 && code.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn entered_code(input: &str) -> Option<String> {
+    let code: String = input
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    valid_code(&code).then_some(code)
 }
 
 impl Desktop {
@@ -170,12 +183,6 @@ impl Desktop {
         }
     }
 
-    async fn redeem(&self, url: &Url) -> Result<Credentials, &'static str> {
-        let code = launch_code(url, &self.api)
-            .ok_or("Invalid link. Open the matching desktop app from the web app.")?;
-        self.credentials("session", &code).await
-    }
-
     pub async fn quit(&self) {
         let mut attempt = self.attempt.lock().await;
         if let Some(token) = attempt.token.take() {
@@ -191,27 +198,54 @@ pub fn open(app: &AppHandle, urls: Vec<Url>) {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let desktop = app.state::<Desktop>();
-        let mut attempt = desktop.attempt.lock().await;
-        if matches!(attempt.view, View::Exam { .. })
-            || app.state::<Updates>().require(&app).await.is_err()
-        {
-            return;
-        }
-        match desktop.redeem(&url).await {
-            Ok(credentials) => {
-                let previous = attempt.token.take();
-                *attempt = Attempt::new(&app, credentials, View::Ready);
-                drop(attempt);
-                if let Some(token) = previous {
-                    desktop.close_session(&token).await;
-                }
-            }
-            Err(message) if attempt.token.is_none() => attempt.view = View::Error { message },
-            Err(_) => return,
-        }
-        let _ = app.emit("attempt-changed", ());
+        let code = launch_code(&url, &app.state::<Desktop>().api).ok_or(INVALID_LINK);
+        let _ = redeem(&app, code).await;
     });
+}
+
+async fn redeem(app: &AppHandle, code: Result<String, &'static str>) -> Result<(), &'static str> {
+    let desktop = app.state::<Desktop>();
+    let mut attempt = desktop.attempt.lock().await;
+    if matches!(attempt.view, View::Exam { .. }) {
+        return Err(IN_PROGRESS);
+    }
+    app.state::<Updates>().require(app).await?;
+    let result = match code {
+        Ok(code) => desktop
+            .credentials("session", &code)
+            .await
+            .map_err(|message| {
+                if message == INVALID {
+                    REDEEMED
+                } else {
+                    message
+                }
+            }),
+        Err(message) => Err(message),
+    };
+    let credentials = match result {
+        Ok(credentials) => credentials,
+        Err(message) => {
+            if attempt.token.is_none() {
+                attempt.view = View::Error { message };
+                let _ = app.emit("attempt-changed", ());
+            }
+            return Err(message);
+        }
+    };
+    let previous = attempt.token.take();
+    *attempt = Attempt::new(app, credentials, View::Ready);
+    drop(attempt);
+    if let Some(token) = previous {
+        desktop.close_session(&token).await;
+    }
+    let _ = app.emit("attempt-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn connect(app: AppHandle, code: String) -> Result<(), &'static str> {
+    redeem(&app, entered_code(&code).ok_or(INVALID_CODE)).await
 }
 
 #[tauri::command]
@@ -277,6 +311,32 @@ mod tests {
             "fcc-exam-platform://exams-api.freecodecamp.org/connect?code=short".into(),
         ] {
             assert!(launch_code(&Url::parse(&link).unwrap(), &api).is_none());
+        }
+    }
+
+    #[test]
+    fn normalizes_entered_codes() {
+        let code = "0123456789abcdef".repeat(4);
+        for input in [
+            code.clone(),
+            code.to_ascii_uppercase(),
+            format!("  {code}\n"),
+            code.as_bytes()
+                .chunks(8)
+                .map(|chunk| std::str::from_utf8(chunk).unwrap())
+                .collect::<Vec<_>>()
+                .join(" "),
+        ] {
+            assert_eq!(entered_code(&input), Some(code.clone()));
+        }
+        for input in [
+            String::new(),
+            code[1..].into(),
+            format!("{code}0"),
+            format!("{}g", &code[1..]),
+            format!("fcc-exam-platform://127.0.0.1/connect?code={code}"),
+        ] {
+            assert!(entered_code(&input).is_none());
         }
     }
 }

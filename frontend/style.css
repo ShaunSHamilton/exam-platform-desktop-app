@@ -141,6 +141,41 @@ dialog header button:hover,
   width: 100%;
 }
 
+.launch-code {
+  display: grid;
+  gap: 0.5rem;
+  width: min(30rem, 100vw - 4rem);
+}
+
+.launch-code label {
+  font-weight: 600;
+}
+
+.launch-code div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.launch-code input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.5rem;
+  box-sizing: border-box;
+  padding: 0 0.75rem;
+  border: 1px solid light-dark(#cbd5e0, rgb(255 255 255 / 32%));
+  border-radius: 0.375rem;
+  background: var(--background);
+  color: inherit;
+  font:
+    1rem ui-monospace,
+    monospace;
+}
+
+.launch-code p {
+  margin: 0;
+  font-size: 1rem;
+}
+
 :focus-visible {
   outline: 2px solid light-dark(#3182ce, #90cdf4);
   outline-offset: 2px;
