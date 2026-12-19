@@ -23,8 +23,8 @@ You can drive the real app from a script without a window appearing on the user'
 
 ```js
 // mint-link.mjs <email> - prints a fcc-exam-platform:// link valid for 1 minute
-const api = "http://127.0.0.1:13001";
-const login = await fetch(`${api}/auth/dev/login`, {
+const api = "http://127.0.0.1:13001/api/v1";
+const login = await fetch(`${api}/auth/dev/session`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ name: "dApp E2E", email: process.argv[2] }),
@@ -40,11 +40,11 @@ const call = async (method, path) => {
     throw new Error(`${method} ${path} ${res.status} ${await res.text()}`);
   return res.json();
 };
-const [exam] = await call("GET", "/exams");
+const { items: [exam] } = await call("GET", "/exams");
 const attemptId =
   exam.attemptId ??
-  (await call("PUT", `/exams/${encodeURIComponent(exam.id)}/register`));
-const code = await call("POST", `/attempts/${attemptId}/launch`);
+  (await call("PUT", `/exams/${encodeURIComponent(exam.id)}/registration`)).attemptId;
+const { code } = await call("POST", `/attempts/${attemptId}/launch-codes`);
 console.log(`fcc-exam-platform://127.0.0.1/connect?code=${code}`);
 ```
 

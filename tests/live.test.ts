@@ -17,22 +17,19 @@ test("live exam uses scoped native operations, including one submission", async 
   const item = {
     id: "q",
     prompt: "Write",
-    task: { kind: "write", read_seconds: 30, min_words: 5, max_words: 30 },
+    task: { kind: "write", readSeconds: 30, minWords: 5, maxWords: 30 },
   };
   mockIPC((command, args) => {
     expect(command).toBe("deliver");
     requests.push(args);
     if (requests.length === 1) return { kind: "json", value: paper };
     if (requests.length === 2)
-      return { kind: "json", value: { item, progress: { takes: [], plays: {} }, read_ms: 1000 } };
+      return { kind: "json", value: { item, progress: { takes: [], plays: {} }, readMs: 1000 } };
     return { kind: "empty" };
   });
   expect(await liveApi.paper()).toEqual(paper);
   const question = await liveApi.question("q");
-  expect(question.item).toEqual({
-    ...item,
-    task: { kind: "write", readSeconds: 30, minWords: 5, maxWords: 30 },
-  });
+  expect(question.item).toEqual(item);
   expect(question.progress.readUntil).toBeGreaterThan(performance.now());
   const answer = { kind: "text" as const, values: ["hello"] };
   await liveApi.save("q", answer);
@@ -45,33 +42,12 @@ test("live exam uses scoped native operations, including one submission", async 
   ]);
 });
 
-test("live paper maps snake_case fields but preserves Rust variants, IDs and labels", async () => {
-  const sections = [{ title: "Section_one", ids: ["q_one"] }];
-  const labels = { q_one: "window_focus" };
-  const statuses = { q_one: "answered" };
-  mockIPC(() => ({
-    kind: "json",
-    value: {
-      sections,
-      labels,
-      statuses,
-      finish_label: "Submit_exam",
-      proctoring: {
-        events: ["WindowFocus", "QuestionNavigation"],
-        face_detection: true,
-        monitors: "AllowDisable",
-        screenshots: {
-          triggers: ["QuestionSubmission", "FaceLost"],
-          max_width: 640,
-          max_height: 360,
-        },
-      },
-    },
-  }));
-  expect(await liveApi.paper()).toEqual({
-    sections,
-    labels,
-    statuses,
+test("live paper preserves proctoring settings and question IDs in labels and statuses", async () => {
+  const paper = {
+    title: "Live exam",
+    sections: [{ title: "Section_one", ids: ["q_one"] }],
+    labels: { q_one: "window_focus" },
+    statuses: { q_one: "answered" },
     finishLabel: "Submit_exam",
     proctoring: {
       events: ["WindowFocus", "QuestionNavigation"],
@@ -79,37 +55,27 @@ test("live paper maps snake_case fields but preserves Rust variants, IDs and lab
       monitors: "AllowDisable",
       screenshots: { triggers: ["QuestionSubmission", "FaceLost"], maxWidth: 640, maxHeight: 360 },
     },
-  });
+  };
+  mockIPC(() => ({ kind: "json", value: paper }));
+  expect(await liveApi.paper()).toEqual(paper);
 });
 
-test("live question maps nested turn fields but preserves clip sources and play keys", async () => {
+test("live question preserves turn timings, clip sources and play keys", async () => {
   const audio = { src: "clip_one.mp3", plays: 2 };
-  const progress = { takes: [], plays: { "clip_one.mp3": 1 } };
-  mockIPC(() => ({
-    kind: "json",
-    value: {
-      item: {
-        id: "q_one",
-        task: {
-          kind: "speak",
-          reading_seconds: 10,
-          turns: [{ audio, preparation_seconds: 2, answer_seconds: 15 }, { target_seconds: 10 }],
-        },
-      },
-      progress,
-    },
-  }));
-  expect(await liveApi.question("q_one")).toEqual({
+  const question = {
     item: {
       id: "q_one",
+      prompt: "Speak",
       task: {
         kind: "speak",
         readingSeconds: 10,
         turns: [{ audio, preparationSeconds: 2, answerSeconds: 15 }, { targetSeconds: 10 }],
       },
     },
-    progress,
-  });
+    progress: { takes: [], plays: { "clip_one.mp3": 1 } },
+  };
+  mockIPC(() => ({ kind: "json", value: question }));
+  expect(await liveApi.question("q_one")).toEqual(question);
 });
 
 test("live audio preserves bytes, MIME type, turn and last play", async () => {

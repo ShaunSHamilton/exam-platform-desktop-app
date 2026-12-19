@@ -90,7 +90,7 @@ fn proctoring_uses_only_the_paper_permissions_and_exam_origin() {
     let desktop = Desktop::new().unwrap();
     let policy = Policy::from_paper(&json!({"proctoring": {
         "events": ["WindowFocus"],
-        "screenshots": {"triggers":["QuestionNavigation", "FaceLost"], "max_width":640, "max_height":360}
+        "screenshots": {"triggers":["QuestionNavigation", "FaceLost"], "maxWidth":640, "maxHeight":360}
     }})).unwrap();
     let focus = json!({"kind":"WindowFocus", "at":123, "questionId":"q", "focused":false});
     let navigation =
@@ -123,7 +123,7 @@ fn proctoring_uses_only_the_paper_permissions_and_exam_origin() {
     assert_eq!(report.url().path(), "/api/v1/desktop/attempt/events");
     assert_eq!(
         serde_json::from_slice::<Value>(report.body().unwrap().as_bytes().unwrap()).unwrap(),
-        json!({"kind":"WindowFocus", "at":123, "question_id":"q", "focused":false})
+        focus
     );
     assert_eq!(shot.url().path(), "/api/v1/desktop/attempt/screenshots");
     assert_eq!(shot.headers()[CONTENT_TYPE], "image/jpeg");
@@ -132,17 +132,17 @@ fn proctoring_uses_only_the_paper_permissions_and_exam_origin() {
         .query_pairs()
         .collect::<std::collections::HashMap<_, _>>();
     assert_eq!(query["kind"], "QuestionNavigation");
-    assert_eq!(query["question_id"], "q");
-    assert_eq!(query["to_question_id"], "a&b");
+    assert_eq!(query["questionId"], "q");
+    assert_eq!(query["toQuestionId"], "a&b");
     assert_eq!(query["at"], "456");
 }
 
 #[test]
-fn snake_case_paper_enables_face_and_monitor_features() {
+fn paper_enables_face_and_monitor_features() {
     let policy = Policy::from_paper(&json!({"proctoring": {
-        "face_detection": true,
+        "faceDetection": true,
         "monitors": "AllowDisable",
-        "screenshots": {"triggers":["FaceLost", "QuestionSubmission"], "max_width":640, "max_height":360}
+        "screenshots": {"triggers":["FaceLost", "QuestionSubmission"], "maxWidth":640, "maxHeight":360}
     }})).unwrap();
     #[cfg(windows)]
     assert!(policy.allow_disable());

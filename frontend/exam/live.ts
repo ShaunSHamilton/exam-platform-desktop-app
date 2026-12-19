@@ -6,21 +6,6 @@ type Reply =
   | { kind: "audio"; bytes: number[]; mime: string; remaining: string | null }
   | { kind: "empty" };
 
-function camelCase(name: string) {
-  return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-}
-
-function fromEapi(value: unknown, field = ""): unknown {
-  if (field === "labels" || field === "statuses" || field === "plays") return value;
-  if (Array.isArray(value)) return value.map((item) => fromEapi(item, field));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [camelCase(key), fromEapi(item, key)]),
-    );
-  }
-  return value;
-}
-
 export const liveApi = new ExamApi(async (request) => {
   const operation =
     request.kind === "record"
@@ -43,7 +28,7 @@ export const liveApi = new ExamApi(async (request) => {
     const reply = await invoke<Reply>("deliver", args);
     switch (reply.kind) {
       case "json":
-        return Response.json(fromEapi(reply.value));
+        return Response.json(reply.value);
       case "audio": {
         const headers = new Headers({ "Content-Type": reply.mime });
         if (reply.remaining !== null) headers.set("Plays-Remaining", reply.remaining);

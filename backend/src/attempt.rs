@@ -21,6 +21,7 @@ const IN_PROGRESS: &str = "An exam is already in progress.";
 const SUBMISSION_GRACE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Credentials {
     token: String,
     expires_in: u64,
@@ -275,6 +276,14 @@ pub async fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_desktop_credentials() {
+        let credentials: Credentials =
+            serde_json::from_str(r#"{"token":"test-token","expiresIn":600}"#).unwrap();
+        assert_eq!(credentials.token, "test-token");
+        assert_eq!(credentials.expires_in, 600);
+    }
 
     #[test]
     fn accepts_only_matching_app_links() {

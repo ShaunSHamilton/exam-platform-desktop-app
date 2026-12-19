@@ -15,7 +15,7 @@ pub(super) enum Trigger {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all_fields(deserialize = "camelCase"))]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
 enum Details {
     WindowFocus { focused: bool },
     QuestionNavigation { to_question_id: String },
@@ -24,7 +24,7 @@ enum Details {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all(deserialize = "camelCase"))]
+#[serde(rename_all = "camelCase")]
 pub struct Event {
     at: u64,
     question_id: String,
@@ -44,6 +44,7 @@ impl Event {
 }
 
 #[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Size {
     max_width: u32,
     max_height: u32,
@@ -64,7 +65,7 @@ enum MonitorMode {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub(super) struct Policy {
     events: Vec<Trigger>,
     screenshots: Option<Screenshots>,
@@ -183,7 +184,7 @@ mod tests {
     fn rejects_invalid_dimensions() {
         for width in [0, -1, 3841] {
             let paper = json!({"proctoring":{"screenshots":{
-                "max_width":width,"max_height":360,"triggers":["QuestionSubmission"]
+                "maxWidth":width,"maxHeight":360,"triggers":["QuestionSubmission"]
             }}});
             assert!(Policy::from_paper(&paper).is_err());
         }
