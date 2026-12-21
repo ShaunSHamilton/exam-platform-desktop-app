@@ -4,9 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       release_id:
-        description: Release ID
-        type: number
+        description: Re-sync latest.json from a published GitHub release ID
+        type: string
         required: true
+  workflow_call:
+    inputs:
+      release_id:
+        type: string
+        required: true
+      tag_name:
+        type: string
+        required: true
+      targets:
+        type: string
+        default: "[]"
 
 permissions: {}
 
@@ -15,69 +26,48 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2604
     permissions:
       contents: write
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: get release meta
-        id: meta
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: publish signed manifest and release
+        id: publish
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_ID: ${{ inputs.release_id }}
+          TAG_NAME: ${{ inputs.tag_name }}
+          TARGETS: ${{ inputs.targets }}
         with:
           script: |
-            const releaseId = parseInt(process.env.RELEASE_ID, 10)
-            if (!Number.isInteger(releaseId) || releaseId <= 0) {
-              core.setFailed(`Invalid release_id: ${process.env.RELEASE_ID}`)
-              return
-            }
-
-            const { data: release } = await github.rest.repos.getRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: releaseId
+            const { publish } = require('./.github/scripts/release.cjs')
+            const environment = await publish(github, context.repo, {
+              release_id: Number(process.env.RELEASE_ID),
+              tag_name: process.env.TAG_NAME,
+              targets: JSON.parse(process.env.TARGETS || '[]')
             })
-
-            const environment = release.tag_name.split('/').at(0)
-            if (!['production', 'staging', 'development'].includes(environment)) {
-              core.setFailed(`invalid or missing environment in tag: ${release.tag_name}`)
-              return
-            }
-
             core.setOutput('environment', environment)
-            console.log('setting environment to:', environment)
 
-      # SECURITY: Update GH_RELEASE_TO_R2_VERSION to a specific pinned release tag (never use "latest").
-      # After updating the version, run: sha256sum gh-release-to-r2  and put the result in GH_RELEASE_TO_R2_SHA256.
       - name: download sync script
         env:
           GH_RELEASE_TO_R2_VERSION: v0.4.0
           GH_RELEASE_TO_R2_SHA256: adabcb356b54f6b6e2fd0822a666f432c477e4516bc99e90d81b1218bd9f9531
         run: |
-          mkdir bin
-          curl -sSfL "https://github.com/ShaunSHamilton/gh-release-to-r2/releases/download/${GH_RELEASE_TO_R2_VERSION}/gh-release-to-r2" -o bin/gh-release-to-r2
-          echo "${GH_RELEASE_TO_R2_SHA256}  bin/gh-release-to-r2" | sha256sum --check
-          chmod +x bin/gh-release-to-r2
-          echo "$PWD/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/ShaunSHamilton/gh-release-to-r2/releases/download/${GH_RELEASE_TO_R2_VERSION}/gh-release-to-r2" -o gh-release-to-r2
+          echo "${GH_RELEASE_TO_R2_SHA256}  gh-release-to-r2" | sha256sum --check
+          chmod +x gh-release-to-r2
+          echo "$PWD" >> "$GITHUB_PATH"
 
-      - name: run sync bin
+      # Publish first so that the public asset URLs work as soon as R2 serves them.
+      - name: sync updater manifest
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           R2_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
           R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
           RELEASE_ID: ${{ inputs.release_id }}
-          DEPLOY_ENV: ${{ steps.meta.outputs.environment }}
-        run: gh-release-to-r2 --dest "$DEPLOY_ENV" --pattern "latest\.json$"
-
-      - name: publish release
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          RELEASE_ID: ${{ inputs.release_id }}
-        with:
-          script: |
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: parseInt(process.env.RELEASE_ID, 10),
-              draft: false
-            })
+          DEPLOY_ENV: ${{ steps.publish.outputs.environment }}
+        run: gh-release-to-r2 --dest "$DEPLOY_ENV" --pattern '^latest\.json$'

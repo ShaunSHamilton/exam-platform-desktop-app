@@ -4,20 +4,46 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: Release Environment
+        description: Release environment
         type: choice
+        options: [staging, development]
         required: true
-        options:
-          - staging
-          - development
         default: staging
-      base_version:
-        description: Base version for the RC (defaults to the version release-please would ship next)
-        type: string
-        required: false
-        default: ""
+      linux-x86_64:
+        description: Linux x86_64
+        type: boolean
+        default: true
+      linux-aarch64:
+        description: Linux ARM64
+        type: boolean
+        default: true
+      linux-i686:
+        description: Linux i686
+        type: boolean
+        default: true
+      windows-x86_64:
+        description: Windows x86_64
+        type: boolean
+        default: true
+      windows-i686:
+        description: Windows i686
+        type: boolean
+        default: true
+      darwin-x86_64:
+        description: macOS Intel
+        type: boolean
+        default: true
+      darwin-aarch64:
+        description: macOS Apple Silicon
+        type: boolean
+        default: true
 
 permissions: {}
+
+# Serialize RC numbering and publication within each updater channel.
+concurrency:
+  group: publish-${{ inputs.environment }}
+  cancel-in-progress: false
 
 jobs:
   create-release:
@@ -26,104 +52,25 @@ jobs:
       contents: write
       pull-requests: read
     outputs:
-      release_id: ${{ steps.create-release.outputs.result }}
-      new_version: ${{ steps.rc.outputs.new_version }}
+      release_id: ${{ steps.rc.outputs.release_id }}
       tag_name: ${{ steps.rc.outputs.tag_name }}
+      targets: ${{ steps.rc.outputs.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: resolve release candidate version
+      - name: create release candidate from pending version
         id: rc
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          BASE_VERSION: ${{ inputs.base_version }}
-          ENVIRONMENT: ${{ inputs.environment }}
+          INPUTS: ${{ toJSON(inputs) }}
         with:
           script: |
-            const owner = context.repo.owner
-            const repo = context.repo.repo
-
-            let baseVersion = process.env.BASE_VERSION.trim()
-
-            if (baseVersion) {
-              console.log(`Using operator-supplied base version ${baseVersion}`)
-            } else {
-              const { data: prs } = await github.rest.pulls.list({
-                owner, repo, state: 'open', base: 'main', per_page: 100
-              })
-              const releasePr = prs.find(pr =>
-                pr.labels.some(label => label.name === 'autorelease: pending')
-              )
-
-              if (releasePr) {
-                const { data: file } = await github.rest.repos.getContent({
-                  owner, repo,
-                  path: '.release-please-manifest.json',
-                  ref: releasePr.head.sha
-                })
-                const manifest = JSON.parse(
-                  Buffer.from(file.content, 'base64').toString('utf8')
-                )
-                baseVersion = manifest['.']
-                console.log(`Using pending release-please version ${baseVersion} (PR #${releasePr.number})`)
-              }
-            }
-
-            if (!baseVersion) {
-              const { version } = require('./package.json')
-              const [major, minor, patch] = version.split('.').map(Number)
-              baseVersion = `${major}.${minor}.${patch + 1}`
-              console.log(`No pending release PR; falling back to ${baseVersion}`)
-            }
-
-            if (!/^\d+\.\d+\.\d+$/.test(baseVersion)) {
-              core.setFailed(`Invalid base version: ${baseVersion}`)
-              return
-            }
-
-            const environment = process.env.ENVIRONMENT
-
-            const releases = await github.paginate(github.rest.repos.listReleases, {
-              owner, repo, per_page: 100
-            })
-
-            const rcNumbers = releases
-              .filter(release => release.tag_name.startsWith(`${environment}/${baseVersion}-rc.`))
-              .map(release => {
-                const match = release.tag_name.match(/rc\.(\d+)$/)
-                return match ? parseInt(match[1], 10) : -1
-              })
-
-            const rc = rcNumbers.length > 0 ? Math.max(...rcNumbers) + 1 : 0
-            const newVersion = `${baseVersion}-rc.${rc}`
-
-            core.setOutput('new_version', newVersion)
-            core.setOutput('tag_name', `${environment}/${newVersion}`)
-            console.log(`Setting release candidate version to ${newVersion}`)
-
-      - name: create release
-        id: create-release
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          ENVIRONMENT: ${{ inputs.environment }}
-          NEW_VERSION: ${{ steps.rc.outputs.new_version }}
-          TAG_NAME: ${{ steps.rc.outputs.tag_name }}
-        with:
-          script: |
-            const { data } = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: process.env.TAG_NAME,
-              target_commitish: context.sha,
-              name: `v${process.env.NEW_VERSION}/${process.env.ENVIRONMENT}`,
-              body: `This release is for the ${process.env.ENVIRONMENT} environment.`,
-              draft: true,
-              prerelease: true
-            })
-            console.log('Created release with id:', data.id)
-            return data.id
+            const { createCandidate } = require('./.github/scripts/release.cjs')
+            const { id, tag_name, targets } = await createCandidate(github, context, JSON.parse(process.env.INPUTS))
+            core.setOutput('release_id', id)
+            core.setOutput('tag_name', tag_name)
+            core.setOutput('targets', targets)
 
   build-tauri:
     needs: create-release
@@ -133,28 +80,17 @@ jobs:
     with:
       environment: ${{ inputs.environment }}
       release_id: ${{ needs.create-release.outputs.release_id }}
-      new_version: ${{ needs.create-release.outputs.new_version }}
       tag_name: ${{ needs.create-release.outputs.tag_name }}
+      targets: ${{ needs.create-release.outputs.targets }}
     secrets: inherit
 
   publish-release:
     needs: [create-release, build-tauri]
-    runs-on: blacksmith-2vcpu-ubuntu-2604
     permissions:
-      actions: write
-    steps:
-      - name: trigger r2 upload
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
-          REF: ${{ github.ref }}
-        with:
-          script: |
-            await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'upload-to-r2.yml',
-              ref: process.env.REF,
-              inputs: { release_id: process.env.RELEASE_ID }
-            })
-            console.log(`Triggered r2 upload for release ${process.env.RELEASE_ID}`)
+      contents: write
+    uses: ./.github/workflows/upload-to-r2.yml
+    with:
+      release_id: ${{ needs.create-release.outputs.release_id }}
+      tag_name: ${{ needs.create-release.outputs.tag_name }}
+      targets: ${{ needs.create-release.outputs.targets }}
+    secrets: inherit

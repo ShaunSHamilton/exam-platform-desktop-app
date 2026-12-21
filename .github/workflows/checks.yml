@@ -3,7 +3,7 @@ name: checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
 
 permissions: {}
 
@@ -34,10 +34,27 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun test
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+
+  # The opened event can precede release-please adding its pending label.
+  unsigned:
+    if: github.base_ref == 'master' && github.head_ref == 'release-please--branches--master'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      environment: development
+
+  # Require this stable check on master. Skipped jobs pass for ordinary PRs.
+  release-builds:
+    needs: unsigned
+    if: always() && github.base_ref == 'master' && github.head_ref == 'release-please--branches--master'
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    steps:
+      - run: test "${{ needs.unsigned.result }}" = success

@@ -1,7 +1,6 @@
 name: build
 
 on:
-  # pull_request:
   workflow_call:
     inputs:
       environment:
@@ -11,70 +10,82 @@ on:
         type: string
         required: false
         default: ""
-      new_version:
+      targets:
+        description: JSON array of updater targets for a release candidate
         type: string
-        required: false
-        default: ""
+        default: "[]"
       tag_name:
         type: string
         required: false
         default: ""
 
-permissions: {}
-
+# Inherit only the caller's permissions: read for PRs, write for releases.
 env:
   BUN_VERSION: 1.4.2
 
 jobs:
-  build-tauri:
+  plan:
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: blacksmith-6vcpu-macos-latest
-            target: aarch64-apple-darwin
-            bundles: dmg,app
-          - platform: blacksmith-6vcpu-macos-latest
-            target: x86_64-apple-darwin
-            bundles: dmg,app
-          - platform: blacksmith-4vcpu-ubuntu-2604
-            bundles: appimage
-          - platform: blacksmith-4vcpu-ubuntu-2604-arm
-            target: aarch64-unknown-linux-gnu
-            bundles: appimage
-          - platform: blacksmith-4vcpu-ubuntu-2604
-            target: i686-unknown-linux-gnu
-            bundles: appimage
-          - platform: blacksmith-4vcpu-windows-2025
-            bundles: nsis
-          - platform: blacksmith-4vcpu-windows-2025
-            target: i686-pc-windows-msvc
-            bundles: nsis
-    runs-on: ${{ matrix.platform }}
-    env:
-      ENVIRONMENT: ${{ inputs.environment || 'development' }}
+      contents: read
+    outputs:
+      builds: ${{ steps.plan.outputs.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: handle release candidate new version
-        if: inputs.new_version != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        id: plan
         env:
-          NEW_VERSION: ${{ inputs.new_version }}
+          INPUTS: ${{ toJSON(inputs) }}
         with:
           script: |
-            const newVersion = process.env.NEW_VERSION
-            const fs = require('fs')
-            const packageJson = require('./package.json')
-            packageJson.version = newVersion
-            fs.writeFileSync('./package.json', JSON.stringify(packageJson, null, 2) + '\n')
-            const cargoToml = fs.readFileSync('./backend/Cargo.toml', 'utf8')
-            const updatedCargoToml = cargoToml.replace(/^version = ".*"/m, `version = "${newVersion}"`)
-            fs.writeFileSync('./backend/Cargo.toml', updatedCargoToml)
+            const { matrix } = require('./.github/scripts/release.cjs')
+            return matrix(JSON.parse(process.env.INPUTS))
+
+  build-tauri:
+    needs: plan
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.environment == 'production' && format('refs/tags/{0}', inputs.tag_name) || github.sha }}
+
+      - name: configure signed build
+        if: inputs.release_id != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
+          PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        with:
+          script: |
+            const fs = require('node:fs')
+            const key = process.env.PUBLIC_KEY.trim()
+            if (!key) throw new Error('Set the TAURI_SIGNING_PUBLIC_KEY repository variable')
+            const config = require('./backend/tauri.conf.json')
+            config.plugins.updater.pubkey = key
+            fs.writeFileSync('./backend/tauri.conf.json', JSON.stringify(config, null, 2))
+
+            const version = process.env.TAG_NAME.split('/')[1]
+            const pkg = require('./package.json')
+            const cargo = fs.readFileSync('./backend/Cargo.toml', 'utf8')
+            if (process.env.ENVIRONMENT === 'production') {
+              if (version !== pkg.version || version !== cargo.match(/^version = "(.+)"/m)?.[1]) {
+                throw new Error('Production tag and package versions disagree')
+              }
+            } else {
+              pkg.version = version
+              fs.writeFileSync('./package.json', JSON.stringify(pkg, null, 2))
+              fs.writeFileSync('./backend/Cargo.toml', cargo.replace(/^version = ".*"/m, `version = "${version}"`))
+            }
 
       - name: set EXAMS_API_URL
         shell: bash
@@ -92,16 +103,19 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          target: ${{ matrix.target || '' }}
+          target: ${{ matrix.target }}
           rustflags: ""
-          cache-key: ${{ matrix.target || 'native' }}
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-key: ${{ matrix.target }}
+          cache-save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: install dependencies (ubuntu only)
         if: runner.os == 'Linux'
         run: |
+          if [[ '${{ matrix.target }}' == i686-unknown-linux-gnu ]]; then
+            sudo dpkg --add-architecture i386
+          fi
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf \
             libclang-dev libpipewire-0.3-dev libxcb-randr0-dev libgbm-dev libegl-dev
 
       - name: install arm64 dependencies (ubuntu aarch64 only)
@@ -111,8 +125,6 @@ jobs:
       - name: install 32-bit dependencies (ubuntu i686 only)
         if: matrix.target == 'i686-unknown-linux-gnu'
         run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
           sudo apt-get install -y gcc-multilib g++-multilib
           sudo apt-get install -y libwebkit2gtk-4.1-dev:i386 librsvg2-dev:i386
           sudo apt-get install -y libgtk-3-dev:i386 libssl-dev:i386 libpipewire-0.3-dev:i386 \
@@ -120,19 +132,31 @@ jobs:
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> "$GITHUB_ENV"
+          # linuxdeploy otherwise picks the host's 64-bit GTK and GStreamer plugins.
+          echo "LD_GTK_LIBRARY_PATH=/usr/lib/i386-linux-gnu" >> "$GITHUB_ENV"
+          echo "GSTREAMER_PLUGINS_DIR=/usr/lib/i386-linux-gnu/gstreamer-1.0" >> "$GITHUB_ENV"
+          echo "GSTREAMER_HELPERS_DIR=/usr/lib/i386-linux-gnu/gstreamer1.0/gstreamer-1.0" >> "$GITHUB_ENV"
 
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: install Go stable (windows)
-        if: runner.os == 'Windows' && inputs.release_id != ''
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
+      - name: unsigned smoke build
+        if: inputs.release_id == ''
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: bun run tauri build --debug --no-bundle --no-sign --target ${{ matrix.target }}
 
       - name: install relic (windows)
         if: runner.os == 'Windows' && inputs.release_id != ''
-        run: go install github.com/sassoftware/relic/v8@latest
+        shell: bash
+        env:
+          RELIC_VERSION: v8.3.1
+          RELIC_SHA256: 5b1dc3778e57eb45c61b2e294b884a5d3d85d080c5732dd436d3265b045490c0
+        run: |
+          mkdir -p "$RUNNER_TEMP/relic"
+          curl -fsSL "https://github.com/sassoftware/relic/releases/download/$RELIC_VERSION/relic-windows-amd64.exe" -o "$RUNNER_TEMP/relic/relic.exe"
+          echo "$RELIC_SHA256  $RUNNER_TEMP/relic/relic.exe" | sha256sum --check
+          cygpath -w "$RUNNER_TEMP/relic" >> "$GITHUB_PATH"
 
       - name: install codemagic cli tools (macos)
         if: runner.os == 'macOS' && inputs.release_id != ''
@@ -164,39 +188,11 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security find-identity -v
 
-      - name: build args
-        id: build-args
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          BUILD_TARGET: ${{ matrix.target }}
-          BUILD_BUNDLES: ${{ matrix.bundles }}
-          BUILD_RELEASE_ID: ${{ inputs.release_id }}
-          ACTIONS_STEP_DEBUG: ${{ secrets.ACTIONS_STEP_DEBUG }}
-        with:
-          script: |
-            const target = process.env.BUILD_TARGET;
-            const bundles = process.env.BUILD_BUNDLES;
-            const environment = process.env.ENVIRONMENT;
-            const isPublish = process.env.BUILD_RELEASE_ID !== '';
-
-            const args = [];
-            if (target) args.push(`--target ${target}`);
-            if (bundles) args.push(`--bundles ${bundles}`);
-            if (environment !== 'production') args.push('--debug');
-            if (!isPublish) {
-              args.push('--no-sign');
-              args.push(`--config '{ "bundle": { "createUpdaterArtifacts": false, "macOS": { "files": null } } }'`);
-            }
-            if (process.env.ACTIONS_STEP_DEBUG === 'true') args.push('--verbose');
-
-            core.setOutput('args', args.join(' '));
-
-      # Signing secrets are injected only for publish builds. When this step is skipped
-      # (pull_request), GitHub does not evaluate the env: block, so the secrets are never
-      # loaded into the runner environment — protecting them from malicious build code.
-      - name: inject signing secrets
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         if: inputs.release_id != ''
         env:
+          GITHUB_TOKEN: ${{ github.token }}
+          APPLE_SIGNING_IDENTITY: "Developer ID Application: Free Code Camp, Inc. (L33K9LWVP9)"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           AZURE_VAULT_ID: ${{ secrets.AZURE_VAULT_ID }}
@@ -206,30 +202,17 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        shell: bash
-        run: |
-          {
-            echo "TAURI_SIGNING_PRIVATE_KEY=$TAURI_SIGNING_PRIVATE_KEY"
-            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
-            echo "AZURE_VAULT_ID=$AZURE_VAULT_ID"
-            echo "AZURE_TENANT_ID=$AZURE_TENANT_ID"
-            echo "AZURE_CLIENT_SECRET=$AZURE_CLIENT_SECRET"
-            echo "AZURE_CLIENT_ID=$AZURE_CLIENT_ID"
-            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
-            echo "APPLE_API_KEY=$APPLE_API_KEY"
-            echo "SENTRY_DSN=$SENTRY_DSN"
-          } >> "$GITHUB_ENV"
-
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_SIGNING_IDENTITY: "Developer ID Application: Free Code Camp, Inc. (L33K9LWVP9)"
         with:
           releaseId: ${{ inputs.release_id }}
           tagName: ${{ inputs.tag_name }}
-          releaseDraft: ${{ inputs.release_id != '' }}
-          uploadUpdaterJson: ${{ inputs.release_id != '' }}
-          args: ${{ steps.build-args.outputs.args }}
+          releaseDraft: true
+          # One writer assembles the manifest from all signatures after the matrix succeeds.
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: true
+          args: >-
+            --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+            ${{ inputs.environment != 'production' && '--debug' || '' }}
+            ${{ runner.debug == '1' && '--verbose' || '' }}
 
       # Released binaries are release builds with line-tables-only debug info
       # split into .pdb/.dSYM/.dwp files (see [profile.release] in Cargo.toml).

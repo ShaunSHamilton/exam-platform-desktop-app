@@ -3,7 +3,7 @@ use std::{error::Error, sync::Mutex, time::Duration};
 use reqwest::{Client, Url, header::USER_AGENT};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error as UpdateError, Update, UpdaterExt};
 
 use crate::attempt::Desktop;
 
@@ -15,6 +15,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const REQUIRED: &str = "Install the update to continue.";
 const CHECK_FAILED: &str = "Could not check for updates. Try again.";
 const INSTALL_FAILED: &str = "Could not install the update. Try again.";
+const RATE_LIMITED: &str =
+    "Too many update downloads from your network. Wait about an hour, then try again.";
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -79,7 +81,35 @@ async fn check(app: &AppHandle, endpoint: Url) -> tauri_plugin_updater::Result<O
     if tauri_plugin_updater::target().as_deref() == Some("windows-aarch64") {
         builder = builder.target("windows-x86_64");
     }
-    builder.build()?.check().await
+    update_for_target(builder.build()?.check().await, env!("ENVIRONMENT"))
+}
+
+fn update_for_target(
+    result: tauri_plugin_updater::Result<Option<Update>>,
+    environment: &str,
+) -> tauri_plugin_updater::Result<Option<Update>> {
+    // Staging releases may deliberately target only a subset of architectures.
+    // Never ignore a missing production target or a failed download.
+    match result {
+        Err(UpdateError::TargetNotFound(_) | UpdateError::TargetsNotFound(_))
+            if environment == "staging" =>
+        {
+            Ok(None)
+        }
+        other => other,
+    }
+}
+
+fn install_message(error: &UpdateError) -> &'static str {
+    // The updater reports non-success HTTP statuses as network error text.
+    match error {
+        UpdateError::Network(message)
+            if message.contains("status: 403") || message.contains("status: 429") =>
+        {
+            RATE_LIMITED
+        }
+        _ => INSTALL_FAILED,
+    }
 }
 
 impl Updates {
@@ -177,7 +207,7 @@ impl Updates {
         }
     }
 
-    async fn install(&self, app: &AppHandle, update: Update) -> Result<(), BoxError> {
+    async fn install(&self, app: &AppHandle, update: Update) -> tauri_plugin_updater::Result<()> {
         let mut downloaded = 0;
         let mut progress = None;
         let bytes = update
@@ -231,14 +261,9 @@ pub async fn install_update(
     };
     if let Err(err) = updates.install(&app, update).await {
         tracing::error!(%err, "could not install update");
-        updates.set(
-            &app,
-            Status::Failed {
-                message: INSTALL_FAILED,
-            },
-            None,
-        );
-        return Err(INSTALL_FAILED);
+        let message = install_message(&err);
+        updates.set(&app, Status::Failed { message }, None);
+        return Err(message);
     }
     app.restart()
 }
@@ -246,6 +271,27 @@ pub async fn install_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_partial_staging_releases_can_skip_a_target() {
+        let missing = || Err(UpdateError::TargetsNotFound(vec!["linux-i686".into()]));
+        assert!(matches!(update_for_target(missing(), "staging"), Ok(None)));
+        assert!(update_for_target(missing(), "production").is_err());
+        let windows = Err(UpdateError::TargetNotFound("windows-x86_64".into()));
+        assert!(matches!(update_for_target(windows, "staging"), Ok(None)));
+        assert!(update_for_target(Err(UpdateError::ReleaseNotFound), "staging").is_err());
+    }
+
+    #[test]
+    fn identifies_rate_limited_downloads() {
+        let status = |s| UpdateError::Network(format!("Download request failed with status: {s}"));
+        assert_eq!(install_message(&status("403 Forbidden")), RATE_LIMITED);
+        assert_eq!(
+            install_message(&status("429 Too Many Requests")),
+            RATE_LIMITED
+        );
+        assert_eq!(install_message(&status("404 Not Found")), INSTALL_FAILED);
+    }
 
     fn release(tag_name: &str, draft: bool, asset: &str) -> Release {
         Release {
