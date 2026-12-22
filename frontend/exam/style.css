@@ -53,8 +53,7 @@ button.primary:enabled:hover {
 }
 
 .exam :is(h2, h3, legend),
-.field label,
-.match label {
+.field label {
   font-size: 1.05rem;
   font-weight: 600;
 }
@@ -196,8 +195,45 @@ button.primary:enabled:hover {
   font-size: clamp(1.4rem, 2vw, 1.85rem);
   line-height: 1.3;
   font-weight: 650;
+}
+.question-prompt {
   margin: 0.45rem 0 1.75rem;
   outline: none;
+}
+.question-markdown {
+  overflow-x: auto;
+}
+.question ruby {
+  ruby-align: center;
+}
+.question ruby + ruby {
+  margin-inline-start: 0.08em;
+}
+.question rt {
+  font:
+    500 0.6em/1.2 system-ui,
+    sans-serif;
+  color: var(--secondary);
+}
+.question :is(h1, h2, p, li, th, td, legend, label, .options > span, .option > span):has(ruby) {
+  line-height: 2.35;
+}
+.question-markdown > * {
+  margin-block: 0;
+}
+.exam .question-markdown > * + * {
+  margin-block-start: 0.65rem;
+}
+.question-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.question-markdown :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 0.4rem 0.75rem;
+}
+.question-markdown th:not([align]) {
+  text-align: start;
 }
 
 .stack,
@@ -329,7 +365,7 @@ button.primary:enabled:hover {
 
 .field :is(input, textarea),
 .exam select,
-.gap-line input {
+.gap-line > input {
   background: var(--background);
   color: inherit;
   font: inherit;
@@ -347,17 +383,26 @@ button.primary:enabled:hover {
   display: grid;
   gap: 0.5rem;
 }
+.annotated-options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.annotated-options .option {
+  padding: 0.35rem 0.65rem;
+  gap: 0.5rem;
+}
 .gap-line {
   line-height: 2.9;
 }
-.gap-line :is(input, select) {
+.gap-line > :is(input, select) {
   width: auto;
   max-width: 100%;
   margin-inline: 0.2rem;
   padding: 0.3rem;
   line-height: 1.45;
 }
-.gap-line input {
+.gap-line > input {
   width: min(9rem, 100%);
 }
 .bank {

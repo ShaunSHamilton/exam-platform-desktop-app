@@ -20,31 +20,31 @@ function Recorder({ turn, part }: { turn: Turn; part: number }) {
     if (phase.kind === "recording") phase.stop();
     if (phase.kind === "requesting" || phase.kind === "preparing") {
       controller.current?.abort();
-      capture(false);
+      capture("idle");
     }
   }, [expired, phase, capture]);
 
   async function save(blob?: Blob) {
-    capture(true);
+    capture("active");
     setPhase({ kind: "saving" });
     setError("");
     try {
       if (blob) await api.record(id, part, blob);
       else await api.pass(id, part);
       settle(blob ? "recorded" : "passed");
-      capture(false);
+      capture("idle");
     } catch {
       setUnsaved((previous) => previous ?? blob);
       setError("Could not save this turn.");
       setPhase({ kind: "idle" });
-      capture(!!(blob || unsaved));
+      capture(blob || unsaved ? "active" : "idle");
     }
   }
 
   function cancel() {
     controller.current?.abort();
     setPhase({ kind: "idle" });
-    capture(false);
+    capture("idle");
   }
 
   async function start() {
@@ -53,9 +53,12 @@ function Recorder({ turn, part }: { turn: Turn; part: number }) {
     controller.current = attempt;
     setError("");
     setPhase({ kind: "requesting" });
-    capture(true);
+    capture("requesting");
     try {
-      const blob = await captureTurn(turn, attempt.signal, setPhase);
+      const blob = await captureTurn(turn, attempt.signal, (next) => {
+        capture("active");
+        setPhase(next);
+      });
       if (!attempt.signal.aborted) await save(blob);
     } catch (err) {
       if (attempt.signal.aborted) return;
@@ -126,6 +129,11 @@ function Recorder({ turn, part }: { turn: Turn; part: number }) {
             </span>
           </div>
         )}
+        {phase.kind === "preparing" && !!turn.preparationSeconds && (
+          <button className="primary" onClick={phase.start}>
+            Start recording now
+          </button>
+        )}
         {phase.kind === "recording" && (
           <button className="stop-recording" onClick={phase.stop}>
             Stop
@@ -136,7 +144,7 @@ function Recorder({ turn, part }: { turn: Turn; part: number }) {
       {error && (
         <div role="alert">
           {error}{" "}
-          <button disabled={!!active} onClick={() => (expired ? capture(false) : save())}>
+          <button disabled={!!active} onClick={() => (expired ? capture("idle") : save())}>
             {unsaved ? "Discard answer" : "Skip turn"}
           </button>
         </div>

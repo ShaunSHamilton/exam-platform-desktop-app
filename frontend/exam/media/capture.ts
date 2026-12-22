@@ -1,7 +1,9 @@
 import type { Turn } from "../model";
 
+const countdownSeconds = 3;
+
 export type Phase =
-  | { kind: "preparing"; until: number }
+  | { kind: "preparing"; until: number; start: () => void }
   | { kind: "recording"; until: number; stop: () => void };
 
 export async function captureTurn(
@@ -20,9 +22,7 @@ export async function captureTurn(
     signal.throwIfAborted();
     // mp4 with opus has been tested on Ubuntu and allows recording.
     // Leaving unset and getting the default did not work.
-    const mimeType = ["audio/mp4;codecs=opus"].find((type) =>
-      MediaRecorder.isTypeSupported(type),
-    );
+    const mimeType = ["audio/mp4;codecs=opus"].find((type) => MediaRecorder.isTypeSupported(type));
     const mic = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     recorder = mic;
     const chunks: Blob[] = [];
@@ -39,7 +39,11 @@ export async function captureTurn(
         if (!chunks.length) return fail();
         resolve(new Blob(chunks, { type: mic.mimeType || chunks[0]!.type }));
       };
+      let started = false;
       const start = () => {
+        if (started || signal.aborted) return;
+        started = true;
+        clearTimeout(timer);
         try {
           mic.start();
           const seconds = turn.answerSeconds ?? turn.targetSeconds * 3;
@@ -52,11 +56,9 @@ export async function captureTurn(
           fail();
         }
       };
-      if (turn.preparationSeconds) {
-        const delay = turn.preparationSeconds * 1000;
-        change({ kind: "preparing", until: performance.now() + delay });
-        timer = setTimeout(start, delay);
-      } else start();
+      const delay = (turn.preparationSeconds || countdownSeconds) * 1000;
+      timer = setTimeout(start, delay);
+      change({ kind: "preparing", until: performance.now() + delay, start });
     });
   } finally {
     signal.removeEventListener("abort", abort);

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ExamApi } from "./api";
 import { Draft, type SaveState } from "./draft";
-import { MediaContext, type Playback } from "./media/player";
+import { MediaContext, type CaptureState, type Playback } from "./media/player";
 import { completion, type Answer, type Delivery, type Paper, type Progress } from "./model";
 import { Navigator, type Statuses } from "./navigation";
 import { monitored, ProctoringControls, ProctorNotice } from "./proctoring/proctoring";
 import { Reports } from "./proctoring/reports";
+import { QuestionMarkdown } from "./questions/markdown";
 import { QuestionBody } from "./questions/question";
 import { Countdown } from "./time";
 import "./style.css";
@@ -104,7 +105,8 @@ function Page({
   const [error, setError] = useState("");
   const [submitError, setSubmitError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [capturing, capture] = useState(false);
+  const [captureState, capture] = useState<CaptureState>("idle");
+  const capturing = captureState !== "idle";
   const [active, activate] = useState<Playback | null>(null);
   const initial = useRef<Answer | undefined>(undefined);
   const [state, report] = useState<SaveState>();
@@ -116,7 +118,7 @@ function Page({
         changed.current = true;
       }, report),
   );
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
   const section = paper.sections.find((s) => s.ids.includes(id))!;
   const total = paper.sections.reduce((n, s) => n + s.ids.length, 0);
 
@@ -221,16 +223,16 @@ function Page({
           {!delivery && !error && <p role="status">Loading…</p>}
           {delivery && (
             <>
-              <h1 tabIndex={-1} ref={heading}>
-                {delivery.item.prompt}
-              </h1>
+              <div className="question-prompt" tabIndex={-1} ref={heading}>
+                <QuestionMarkdown prompt>{delivery.item.prompt}</QuestionMarkdown>
+              </div>
               <MediaContext.Provider
                 value={{
                   api,
                   id,
                   active,
                   activate,
-                  capturing,
+                  captureState,
                   capture,
                   expired,
                   progress: delivery.progress,

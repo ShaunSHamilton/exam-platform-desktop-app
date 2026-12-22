@@ -2,6 +2,8 @@ import type { Answer, Question, Task } from "../model";
 import { Player, useMedia } from "../media/player";
 import { Speaking } from "../media/speaking";
 import { useSeconds } from "../time";
+import { AnnotatedText, plainText } from "./annotations";
+import { QuestionMarkdown } from "./markdown";
 import { Choices, Matching, Ordering } from "./selection";
 import { Gaps, Fields, Writing } from "./text";
 
@@ -53,30 +55,51 @@ function Control({ task, answer, onAnswer }: { task: Task; answer?: Answer; onAn
   }
 }
 
+function hasSpokenPassage({ task, sources }: Question) {
+  return (
+    task.kind === "speak" &&
+    !task.readingSeconds &&
+    task.turns.length === 1 &&
+    !task.turns[0]?.audio &&
+    sources?.every((source) => source.text && !source.audio && !source.images?.length)
+  );
+}
+
 export function QuestionBody({ item, onAnswer }: { item: Question; onAnswer: OnAnswer }) {
-  const { progress } = useMedia();
+  const { progress, captureState } = useMedia();
   const deadline = item.task.kind === "write" ? progress.readUntil : undefined;
   const reading = useSeconds(deadline);
-  const sources = deadline && !reading ? undefined : item.sources;
+  const awaitingPreparation =
+    hasSpokenPassage(item) &&
+    !progress.readUntil &&
+    !progress.takes.length &&
+    captureState !== "active";
+  const sources = (deadline && !reading) || awaitingPreparation ? undefined : item.sources;
   return (
     <div className={`question-body ${sources?.length ? "split" : ""}`} lang={item.language}>
       {sources && (
         <div className="sources stack">
           {sources.map((source, i) => (
             <section key={i}>
-              {source.title && <h2 dir="auto">{source.title}</h2>}
+              {source.title && (
+                <h2 dir="auto">
+                  <AnnotatedText>{source.title}</AnnotatedText>
+                </h2>
+              )}
               {source.images && (
                 <div className="pictures">
                   {source.images.map((image, j) => (
-                    <img key={j} {...image} />
+                    <img key={j} {...image} alt={plainText(image.alt)} />
                   ))}
                 </div>
               )}
-              {source.text && <p dir="auto">{source.text}</p>}
+              {source.text && <QuestionMarkdown>{source.text}</QuestionMarkdown>}
               {source.points && (
                 <ul>
                   {source.points.map((point, j) => (
-                    <li key={j}>{point}</li>
+                    <li key={j}>
+                      <AnnotatedText>{point}</AnnotatedText>
+                    </li>
                   ))}
                 </ul>
               )}

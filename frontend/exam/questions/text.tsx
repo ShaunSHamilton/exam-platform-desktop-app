@@ -1,6 +1,8 @@
 import { Fragment, useId } from "react";
 import { Player } from "../media/player";
 import type { Field, Line } from "../model";
+import { AnnotatedText, plainText } from "./annotations";
+import { AnswerSelect } from "./selection";
 
 type TextProps = { values: string[]; update: (index: number, text: string) => void };
 const input = {
@@ -23,7 +25,9 @@ export function Gaps({
       {wordBank && (
         <ul className="bank">
           {wordBank.map((word, i) => (
-            <li key={i}>{word}</li>
+            <li key={i}>
+              <AnnotatedText>{word}</AnnotatedText>
+            </li>
           ))}
         </ul>
       )}
@@ -32,33 +36,42 @@ export function Gaps({
         offset += gaps.length;
         return (
           <div key={i} className="gap-line">
-            {original && <p>{original}</p>}
+            {original && (
+              <p>
+                <AnnotatedText>{original}</AnnotatedText>
+              </p>
+            )}
             {text.split("___").map((part, j) => {
               const gap = gaps[j];
               const n = base + j;
-              const props = {
-                "aria-label": `Blank ${n + 1}`,
-                value: values[n] ?? "",
-                onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-                  update(n, e.target.value),
-              };
+              const label = `Blank ${n + 1}`;
+              const options = gap?.options;
+              const selected = options?.indexOf(values[n] ?? "");
               return (
                 <Fragment key={j}>
-                  {part}
+                  <AnnotatedText>{part}</AnnotatedText>
                   {gap && (
                     <>
-                      {gap.hint && <strong>({gap.hint}) </strong>}
-                      {gap.options ? (
-                        <select {...props}>
-                          <option value="">—</option>
-                          {gap.options.map((o, k) => (
-                            <option key={k}>{o}</option>
-                          ))}
-                        </select>
+                      {gap.hint && (
+                        <strong>
+                          (<AnnotatedText>{gap.hint}</AnnotatedText>){" "}
+                        </strong>
+                      )}
+                      {options ? (
+                        <AnswerSelect
+                          label={label}
+                          options={options}
+                          selected={selected === -1 ? undefined : selected}
+                          onSelect={(index) =>
+                            update(n, index === undefined ? "" : options[index]!)
+                          }
+                        />
                       ) : (
                         <input
                           {...input}
-                          {...props}
+                          aria-label={label}
+                          value={values[n] ?? ""}
+                          onChange={(e) => update(n, e.target.value)}
                           maxLength={gap.letters}
                           style={
                             gap.letters
@@ -93,13 +106,19 @@ export function Fields({ fields, values, update }: TextProps & { fields: Field[]
         };
         return (
           <div className="field" key={i}>
-            {field.image && <img {...field.image} />}
+            {field.image && <img {...field.image} alt={plainText(field.image.alt)} />}
             <label htmlFor={props.id}>
-              {field.label
-                .split("**")
-                .map((part, j) => (j % 2 ? <strong key={j}>{part}</strong> : part))}
+              {field.label.split("**").map((part, j) =>
+                j % 2 ? (
+                  <strong key={j}>
+                    <AnnotatedText>{part}</AnnotatedText>
+                  </strong>
+                ) : (
+                  <AnnotatedText key={j}>{part}</AnnotatedText>
+                ),
+              )}
             </label>
-            {field.audio && <Player clip={field.audio} label={field.label} />}
+            {field.audio && <Player clip={field.audio} label={plainText(field.label)} />}
             {field.multiline ? <textarea {...props} rows={2} /> : <input {...props} />}
           </div>
         );

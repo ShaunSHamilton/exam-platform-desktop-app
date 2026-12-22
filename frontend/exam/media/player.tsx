@@ -3,6 +3,7 @@ import type { ExamApi } from "../api";
 import type { Clip, Progress } from "../model";
 
 export type Playback = { id: string; kind: "loading" | "prompt" | "review" };
+export type CaptureState = "idle" | "requesting" | "active";
 
 type MediaSession = {
   api: ExamApi;
@@ -11,8 +12,8 @@ type MediaSession = {
   active: Playback | null;
   activate: React.Dispatch<React.SetStateAction<Playback | null>>;
   expired: boolean;
-  capturing: boolean;
-  capture: (busy: boolean) => void;
+  captureState: CaptureState;
+  capture: (state: CaptureState) => void;
   spend: (src: string, count: number) => void;
   settle: (part: "recorded" | "passed") => void;
 };
@@ -22,7 +23,7 @@ export const MediaContext = createContext<MediaSession | null>(null);
 export function useMedia() {
   const media = useContext(MediaContext);
   if (!media) throw new Error("Missing question media session");
-  return media;
+  return { ...media, capturing: media.captureState !== "idle" };
 }
 
 export function Player({ clip, label = "recording" }: { clip: Clip; label?: string }) {

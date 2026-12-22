@@ -106,7 +106,7 @@ Without a link the app shows **Open Exam Platform in Browser**. Do not click it 
   ```
 
 - **Start and submit**: click **Start Exam Attempt**, expect a question and **Submit Exam**, click it, expect **Open Exam Platform in Browser**. eDb status: `SUBMITTED`.
-- **Quit**: close the app gracefully so the `RunEvent::Exit` handler calls aAPI. Post `WM_CLOSE` to the `Tauri Window` class only, with `close-hidden.ps1` below. After **Start Exam Attempt**, expect `INCOMPLETE`. Quitting also ends `tauri dev` and its Vite server. These do not work:
+- **Quit**: close the app gracefully so the `RunEvent::Exit` handler calls aAPI. Post `WM_CLOSE` to the `Tauri Window` class only, with `close-hidden.ps1` below. After **Start Exam Attempt**, expect **Are you sure you want to exit?**. Click **Cancel** or press Escape and verify the attempt stays `IN_PROGRESS`. Post `WM_CLOSE` again and click **Exit exam**; expect `INCOMPLETE`. Outside an active exam, the window closes without confirmation. Quitting also ends `tauri dev` and its Vite server. These do not work:
   - `taskkill` without `/F`, even when run on the hidden desktop, leaves the window open.
   - `WM_CLOSE` to every top-level window of the process also hits `Tao Thread Event Target` and the single-instance window. The window closes, but the event loop stalls, `RunEvent::Exit` never fires, and the process stays alive with the attempt `IN_PROGRESS`.
   - `taskkill /F` skips shutdown and leaves the attempt live.
