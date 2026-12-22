@@ -124,7 +124,14 @@ async function updaterManifest(github, repo, release, targets) {
     const { suffix, bundles } = builds[key];
     const asset = release.assets.find(({ name }) => name.endsWith(`_${version}${suffix}`));
     const sig = release.assets.find(({ name }) => name === `${asset?.name}.sig`);
-    if (!asset || !sig) throw new Error(`Missing updater or signature for ${key}`);
+    if (!asset?.size || !sig?.size) throw new Error(`Missing updater or signature for ${key}`);
+    // The macOS archive is for updates; first-time installations need the DMG too.
+    if (key.startsWith("darwin-")) {
+      const dmg = asset.name.replace(/\.app\.tar\.gz$/, ".dmg");
+      if (!release.assets.some(({ name, size }) => name === dmg && size > 0)) {
+        throw new Error(`Missing installer for ${key}`);
+      }
+    }
     const { data } = await github.rest.repos.getReleaseAsset({
       ...repo,
       asset_id: sig.id,

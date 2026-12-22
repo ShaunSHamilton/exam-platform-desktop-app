@@ -4,11 +4,6 @@
   "identifier": "dev.freecodecamp.exams",
   "bundle": {
     "createUpdaterArtifacts": false,
-    "linux": {
-      "appimage": {
-        "bundleMediaFramework": true
-      }
-    },
     "macOS": {
       "files": null,
       "signingIdentity": "-",

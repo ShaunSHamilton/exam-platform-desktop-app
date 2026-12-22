@@ -136,6 +136,18 @@ dialog header button:hover,
   background: var(--muted);
 }
 
+.proctor-notice {
+  max-width: 36rem;
+}
+
+.proctor-notice ul {
+  margin: 0;
+}
+
+.proctor-notice li + li {
+  margin-top: 0.75rem;
+}
+
 .launch-code {
   display: grid;
   gap: 0.5rem;

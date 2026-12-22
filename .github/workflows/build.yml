@@ -59,20 +59,27 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.environment == 'production' && format('refs/tags/{0}', inputs.tag_name) || github.sha }}
 
-      - name: configure signed build
-        if: inputs.release_id != ''
+      - name: configure bundle
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          RELEASE_ID: ${{ inputs.release_id }}
           TAG_NAME: ${{ inputs.tag_name }}
           PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
         with:
           script: |
             const fs = require('node:fs')
+            const path = './backend/tauri.conf.json'
+            const config = require(path)
+            if (!process.env.RELEASE_ID) {
+              // Exercise packaging on release PRs without a provisioning profile.
+              delete config.bundle.macOS.files
+              fs.writeFileSync(path, JSON.stringify(config, null, 2))
+              return
+            }
             const key = process.env.PUBLIC_KEY.trim()
             if (!key) throw new Error('Set the TAURI_SIGNING_PUBLIC_KEY repository variable')
-            const config = require('./backend/tauri.conf.json')
             config.plugins.updater.pubkey = key
-            fs.writeFileSync('./backend/tauri.conf.json', JSON.stringify(config, null, 2))
+            fs.writeFileSync(path, JSON.stringify(config, null, 2))
 
             const version = process.env.TAG_NAME.split('/')[1]
             const pkg = require('./package.json')
@@ -116,7 +123,8 @@ jobs:
           fi
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf \
-            libclang-dev libpipewire-0.3-dev libxcb-randr0-dev libgbm-dev libegl-dev
+            libclang-dev libpipewire-0.3-dev libxcb-randr0-dev libgbm-dev libegl-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
       - name: install arm64 dependencies (ubuntu aarch64 only)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
@@ -128,7 +136,8 @@ jobs:
           sudo apt-get install -y gcc-multilib g++-multilib
           sudo apt-get install -y libwebkit2gtk-4.1-dev:i386 librsvg2-dev:i386
           sudo apt-get install -y libgtk-3-dev:i386 libssl-dev:i386 libpipewire-0.3-dev:i386 \
-            libxcb-randr0-dev:i386 libgbm-dev:i386 libegl-dev:i386
+            libxcb-randr0-dev:i386 libgbm-dev:i386 libegl-dev:i386 \
+            gstreamer1.0-plugins-base:i386 gstreamer1.0-plugins-good:i386
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> "$GITHUB_ENV"
@@ -137,6 +146,20 @@ jobs:
           echo "GSTREAMER_PLUGINS_DIR=/usr/lib/i386-linux-gnu/gstreamer-1.0" >> "$GITHUB_ENV"
           echo "GSTREAMER_HELPERS_DIR=/usr/lib/i386-linux-gnu/gstreamer1.0/gstreamer-1.0" >> "$GITHUB_ENV"
 
+      # aws-lc-sys ships prebuilt Windows assembly for x64 but not for x86.
+      - name: install NASM (Windows x86)
+        if: matrix.target == 'i686-pc-windows-msvc'
+        shell: bash
+        env:
+          NASM_VERSION: "3.02"
+          NASM_SHA256: 161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/win64/nasm-$NASM_VERSION-win64.zip" -o nasm.zip
+          echo "$NASM_SHA256  nasm.zip" | sha256sum --check
+          unzip -q nasm.zip "nasm-$NASM_VERSION/nasm.exe"
+          cygpath -w "$PWD/nasm-$NASM_VERSION" >> "$GITHUB_PATH"
+
       - name: install frontend dependencies
         run: bun install --frozen-lockfile
 
@@ -144,7 +167,8 @@ jobs:
         if: inputs.release_id == ''
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
-        run: bun run tauri build --debug --no-bundle --no-sign --target ${{ matrix.target }}
+          DISABLE_COPYRIGHT_FILES_DEPLOYMENT: 1
+        run: bun run tauri build --debug --no-sign --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       - name: install relic (windows)
         if: runner.os == 'Windows' && inputs.release_id != ''
@@ -158,49 +182,39 @@ jobs:
           echo "$RELIC_SHA256  $RUNNER_TEMP/relic/relic.exe" | sha256sum --check
           cygpath -w "$RUNNER_TEMP/relic" >> "$GITHUB_PATH"
 
-      - name: install codemagic cli tools (macos)
-        if: runner.os == 'macOS' && inputs.release_id != ''
-        run: pip3 install codemagic-cli-tools --break-system-packages
-
-      - name: install apple certificates and provisioning profiles (macos)
+      - name: install Apple provisioning profile and notarization key
         if: runner.os == 'macOS' && inputs.release_id != ''
         env:
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-          APPLE_DEVELOPER_ID_CERT: ${{ secrets.APPLE_DEVELOPER_ID_CERT }}
           PROVISIONING_PROFILE: ${{ secrets.MAC_APP_DIRECT_PROVISIONING_PROFILE }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         run: |
-          mkdir -p ~/.appstoreconnect/private_keys
-          CERT_BASE_PATH="$HOME/Library/MobileDevice/Certificates"
-          mkdir -p "$CERT_BASE_PATH"
-          DEVELOPER_ID_CERT_PATH=$CERT_BASE_PATH/developer_id_certificate.p12
-          PP_PATH=./backend/embedded.provisionprofile
-          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
-          APPLE_API_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY_ID.p8
-
-          echo -n "$APPLE_DEVELOPER_ID_CERT" | base64 --decode -o "$DEVELOPER_ID_CERT_PATH"
-          echo -n "$PROVISIONING_PROFILE" | base64 --decode -o "$PP_PATH"
-          echo -n "$APPLE_API_KEY" | base64 --decode -o "$APPLE_API_KEY_PATH"
-
-          keychain initialize --password "$KEYCHAIN_PASSWORD" --path "$KEYCHAIN_PATH" --timeout 21600
-          keychain add-certificates
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security find-identity -v
+          umask 077
+          printf '%s' "$PROVISIONING_PROFILE" | base64 --decode > backend/embedded.provisionprofile
+          printf '%s' "$APPLE_API_KEY" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          test -s "$RUNNER_TEMP/AuthKey.p8"
+          security cms -D -i backend/embedded.provisionprofile > "$RUNNER_TEMP/profile.plist"
+          profile_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$RUNNER_TEMP/profile.plist")
+          app_id=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.application-identifier' backend/Entitlements.plist)
+          [[ "$profile_id" == "$app_id" ]] || {
+            echo "::error::Expected a Developer ID provisioning profile for $app_id"
+            exit 1
+          }
 
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         if: inputs.release_id != ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          APPLE_SIGNING_IDENTITY: "Developer ID Application: Free Code Camp, Inc. (L33K9LWVP9)"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          AZURE_VAULT_ID: ${{ secrets.AZURE_VAULT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          # Tauri imports the Developer ID certificate into a temporary keychain.
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_DEVELOPER_ID_CERT || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         with:
           releaseId: ${{ inputs.release_id }}
@@ -211,7 +225,7 @@ jobs:
           uploadUpdaterSignatures: true
           args: >-
             --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-            ${{ inputs.environment != 'production' && '--debug' || '' }}
+            ${{ inputs.environment == 'development' && '--debug' || '' }}
             ${{ runner.debug == '1' && '--verbose' || '' }}
 
       # Released binaries are release builds with line-tables-only debug info
@@ -222,7 +236,6 @@ jobs:
         if: inputs.release_id != ''
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         shell: bash
-        run: bunx @sentry/cli debug-files upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" ./target
+        run: bunx @sentry/cli debug-files upload --org freecodecamp --project "$SENTRY_PROJECT" ./target

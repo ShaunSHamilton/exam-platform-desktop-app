@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(super) enum Trigger {
     WindowFocus,
     QuestionNavigation,
@@ -43,34 +43,35 @@ impl Event {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Size {
     max_width: u32,
     max_height: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct Screenshots {
     triggers: Vec<Trigger>,
     #[serde(flatten)]
     size: Size,
 }
 
-#[cfg(windows)]
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 enum MonitorMode {
     Detect,
     AllowDisable,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-pub(super) struct Policy {
+pub struct Policy {
     events: Vec<Trigger>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     screenshots: Option<Screenshots>,
+    webcam: bool,
     face_detection: bool,
-    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     monitors: Option<MonitorMode>,
 }
 
@@ -102,7 +103,7 @@ impl Policy {
         ) && self.events.contains(&event.trigger())
     }
 
-    pub fn screenshot(&self, event: &Event) -> Option<Size> {
+    pub(super) fn screenshot(&self, event: &Event) -> Option<Size> {
         let shots = self.screenshots.as_ref()?;
         let trigger = event.trigger();
         (shots.triggers.contains(&trigger) && (trigger != Trigger::FaceLost || self.face_detection))

@@ -68,7 +68,7 @@ mod windows_display {
         name: String,
     ) -> Result<(), ()> {
         let mut attempt = desktop.attempt.lock().await;
-        if !matches!(attempt.view, View::Exam { deadline } if deadline > std::time::Instant::now())
+        if !matches!(attempt.view, View::Exam { deadline, .. } if deadline > std::time::Instant::now())
             || !attempt.proctoring.allow_disable()
             || attempt.disabled.is_some()
         {

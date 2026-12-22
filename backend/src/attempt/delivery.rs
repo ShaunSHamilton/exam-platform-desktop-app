@@ -231,7 +231,7 @@ async fn deliver_inner(
 ) -> Result<Reply, u16> {
     let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
     let attempt = desktop.attempt.lock().await;
-    let View::Exam { deadline } = attempt.view else {
+    let View::Exam { deadline, .. } = attempt.view else {
         return Err(StatusCode::UNAUTHORIZED.as_u16());
     };
     if matches!(
@@ -275,7 +275,11 @@ async fn deliver_inner(
     }
     match &result {
         Ok(Reply::Json { value }) if matches!(expected, Expected::Paper) => {
-            attempt.proctoring = Policy::from_paper(value).map_err(|status| status.as_u16())?;
+            let policy = Policy::from_paper(value).map_err(|status| status.as_u16())?;
+            if !matches!(&attempt.view, View::Exam { disclosed, .. } if disclosed == &policy) {
+                return Err(StatusCode::BAD_GATEWAY.as_u16());
+            }
+            attempt.proctoring = policy;
         }
         Err(status) if *status == StatusCode::UNAUTHORIZED => attempt.expire(&app),
         Ok(_) if submitting => *attempt = Attempt::default(),

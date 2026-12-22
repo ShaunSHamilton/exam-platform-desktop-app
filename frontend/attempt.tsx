@@ -1,11 +1,12 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Proctoring } from "./exam/model";
 
 type View =
   | { page: "home" }
   | { page: "error"; message: string }
-  | { page: "ready" }
+  | { page: "ready"; proctoring: Proctoring }
   | { page: "exam"; remainingMs: number };
 
 type Action = "open_web_app" | "connect" | "start";

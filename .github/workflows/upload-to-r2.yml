@@ -31,6 +31,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: check R2 settings and download sync script before publishing
+        env:
+          R2_CONFIGURED: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' && secrets.R2_BUCKET_NAME != '' && secrets.R2_ENDPOINT != '' }}
+          GH_RELEASE_TO_R2_VERSION: v0.4.0
+          GH_RELEASE_TO_R2_SHA256: adabcb356b54f6b6e2fd0822a666f432c477e4516bc99e90d81b1218bd9f9531
+        run: |
+          if [[ "$R2_CONFIGURED" != true ]]; then
+            echo '::error::Missing R2 settings. Run bun run release:check as a repository admin.'
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/ShaunSHamilton/gh-release-to-r2/releases/download/${GH_RELEASE_TO_R2_VERSION}/gh-release-to-r2" -o gh-release-to-r2
+          echo "${GH_RELEASE_TO_R2_SHA256}  gh-release-to-r2" | sha256sum --check
+          chmod +x gh-release-to-r2
+          echo "$PWD" >> "$GITHUB_PATH"
+
       - name: publish signed manifest and release
         id: publish
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -47,18 +64,6 @@ jobs:
               targets: JSON.parse(process.env.TARGETS || '[]')
             })
             core.setOutput('environment', environment)
-
-      - name: download sync script
-        env:
-          GH_RELEASE_TO_R2_VERSION: v0.4.0
-          GH_RELEASE_TO_R2_SHA256: adabcb356b54f6b6e2fd0822a666f432c477e4516bc99e90d81b1218bd9f9531
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          cd "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/ShaunSHamilton/gh-release-to-r2/releases/download/${GH_RELEASE_TO_R2_VERSION}/gh-release-to-r2" -o gh-release-to-r2
-          echo "${GH_RELEASE_TO_R2_SHA256}  gh-release-to-r2" | sha256sum --check
-          chmod +x gh-release-to-r2
-          echo "$PWD" >> "$GITHUB_PATH"
 
       # Publish first so that the public asset URLs work as soon as R2 serves them.
       - name: sync updater manifest

@@ -82,18 +82,6 @@ button.primary:enabled:hover {
   min-height: 4rem;
 }
 
-.proctor-notice {
-  max-width: 36rem;
-}
-.proctor-notice :is(p, ul) {
-  margin: 0;
-}
-.proctor-notice li + li {
-  margin-top: 0.75rem;
-}
-.proctor-notice .countdown {
-  margin-inline-start: 0;
-}
 .exam-head .bar:has(.monitoring) {
   flex-wrap: wrap;
   padding-block: 0.5rem;

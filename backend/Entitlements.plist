@@ -15,7 +15,7 @@
     <key>com.apple.security.network.client</key>
     <true/>
     <key>com.apple.application-identifier</key>
-    <string>L33K9LWVP9.org.freecodecamp.exam-platform</string>
+    <string>L33K9LWVP9.org.freecodecamp.exams</string>
     <key>com.apple.developer.team-identifier</key>
     <string>L33K9LWVP9</string>
   </dict>

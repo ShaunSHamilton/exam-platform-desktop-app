@@ -1,7 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Proctoring, ProctorSignal } from "../model";
-import { Countdown } from "../time";
 import { Camera } from "./camera";
 import { Displays } from "./displays";
 import { Reports, takesScreenshot } from "./reports";
@@ -24,23 +23,13 @@ export function monitored(config: Proctoring) {
   );
 }
 
-export function ProctorNotice({
-  config,
-  deadline,
-  onExpire,
-  accept,
-}: {
-  config: Proctoring;
-  deadline: number;
-  onExpire: (expired: boolean) => void;
-  accept: () => void;
-}) {
+export function ProctorNotice({ config }: { config: Proctoring }) {
+  if (!monitored(config)) return null;
   const screenshots = triggers.filter((trigger) => takesScreenshot(config, trigger));
   return (
-    <section className="proctor-notice stack">
+    <section className="proctor-notice">
       <h1>Exam monitoring</h1>
-      <p>Your exam timer is running. Monitoring begins when you continue.</p>
-      <Countdown deadline={deadline} onExpire={onExpire} />
+      <p>The timer and monitoring begin when you start the exam.</p>
       <ul>
         {!!config.events?.length && (
           <li>The exam service receives {config.events.map((kind) => labels[kind]).join(", ")}.</li>
@@ -60,9 +49,6 @@ export function ProctorNotice({
         )}
         {config.monitors && <li>The app checks how many displays are connected.</li>}
       </ul>
-      <button className="primary" onClick={accept}>
-        I understand, continue
-      </button>
     </section>
   );
 }

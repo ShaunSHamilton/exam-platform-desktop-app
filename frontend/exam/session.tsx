@@ -4,7 +4,7 @@ import { Draft, type SaveState } from "./draft";
 import { MediaContext, type CaptureState, type Playback } from "./media/player";
 import { completion, type Answer, type Delivery, type Paper, type Progress } from "./model";
 import { Navigator, type Statuses } from "./navigation";
-import { monitored, ProctoringControls, ProctorNotice } from "./proctoring/proctoring";
+import { monitored, ProctoringControls } from "./proctoring/proctoring";
 import { Reports } from "./proctoring/reports";
 import { QuestionMarkdown } from "./questions/markdown";
 import { QuestionBody } from "./questions/question";
@@ -19,7 +19,6 @@ type SittingProps = {
 };
 
 export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
-  const [accepted, setAccepted] = useState(false);
   const [reportError, setReportError] = useState(false);
   const [reports] = useState(
     () => new Reports(api, paper.proctoring ?? {}, () => setReportError(true)),
@@ -29,16 +28,7 @@ export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
   const [index, setIndex] = useState(0);
   const ids = paper.sections.flatMap((s) => s.ids);
   const id = ids[index]!;
-  if (!accepted && !expired && monitored(reports.config)) {
-    return (
-      <ProctorNotice
-        config={reports.config}
-        deadline={deadline}
-        onExpire={setExpired}
-        accept={() => setAccepted(true)}
-      />
-    );
-  }
+  const monitoring = !expired && monitored(reports.config);
   return (
     <div className="exam">
       <header className="exam-head">
@@ -46,7 +36,7 @@ export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
           <img src="/logo.svg" alt="" width="30" height="30" />
           <strong>{paper.title}</strong>
           <Countdown deadline={deadline} onExpire={setExpired} />
-          {accepted && !expired && <ProctoringControls reports={reports} questionId={id} />}
+          {monitoring && <ProctoringControls reports={reports} questionId={id} />}
         </div>
         {reportError && (
           <p className="report-error" role="alert">
@@ -63,7 +53,7 @@ export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
         statuses={statuses}
         expired={expired}
         leave={async (target, next, changed) => {
-          if (accepted && !expired) {
+          if (monitoring) {
             await Promise.all([
               changed && reports.signal(id, { kind: "QuestionSubmission" }),
               target !== "finish" &&

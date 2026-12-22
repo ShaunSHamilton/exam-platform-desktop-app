@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
@@ -27,6 +27,13 @@ struct Credentials {
     expires_in: u64,
 }
 
+#[derive(Deserialize)]
+struct Connection {
+    #[serde(flatten)]
+    credentials: Credentials,
+    proctoring: proctoring::Policy,
+}
+
 fn remaining_ms<S: Serializer>(deadline: &Instant, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_u128(
         deadline
@@ -40,10 +47,14 @@ fn remaining_ms<S: Serializer>(deadline: &Instant, serializer: S) -> Result<S::O
 pub enum View {
     #[default]
     Home,
-    Ready,
+    Ready {
+        proctoring: proctoring::Policy,
+    },
     Exam {
         #[serde(rename = "remainingMs", serialize_with = "remaining_ms")]
         deadline: Instant,
+        #[serde(skip)]
+        disclosed: proctoring::Policy,
     },
     Error {
         message: &'static str,
@@ -149,7 +160,11 @@ impl Desktop {
         self.client.request(method, url).bearer_auth(token)
     }
 
-    async fn credentials(&self, resource: &str, token: &str) -> Result<Credentials, &'static str> {
+    async fn credentials<T: DeserializeOwned>(
+        &self,
+        resource: &str,
+        token: &str,
+    ) -> Result<T, &'static str> {
         let response = self
             .request(Method::POST, &[resource], token)
             .send()
@@ -213,8 +228,11 @@ async fn redeem(app: &AppHandle, code: Result<String, &'static str>) -> Result<(
             }),
         Err(message) => Err(message),
     };
-    let credentials = match result {
-        Ok(credentials) => credentials,
+    let Connection {
+        credentials,
+        proctoring,
+    } = match result {
+        Ok(connection) => connection,
         Err(message) => {
             if attempt.token.is_none() {
                 attempt.view = View::Error { message };
@@ -224,7 +242,7 @@ async fn redeem(app: &AppHandle, code: Result<String, &'static str>) -> Result<(
         }
     };
     let previous = attempt.token.take();
-    *attempt = Attempt::new(app, credentials, View::Ready);
+    *attempt = Attempt::new(app, credentials, View::Ready { proctoring });
     drop(attempt);
     if let Some(token) = previous {
         desktop.close_session(&token).await;
@@ -255,21 +273,36 @@ pub async fn start(
     app: AppHandle,
     desktop: State<'_, Desktop>,
     updates: State<'_, Updates>,
+    proctoring: proctoring::Policy,
 ) -> Result<(), &'static str> {
     let mut attempt = desktop.attempt.lock().await;
-    if !matches!(attempt.view, View::Ready) {
+    let View::Ready {
+        proctoring: current,
+    } = &attempt.view
+    else {
         return Err(INVALID);
+    };
+    // A second launch link can replace the session while the notice is on screen.
+    if current != &proctoring {
+        return Err("Exam monitoring has changed. Review the settings before starting.");
     }
     updates.require(&app).await?;
     let token = attempt.token.as_deref().ok_or(INVALID)?;
-    let result = desktop.credentials("attempt", token).await;
+    let result = desktop.credentials::<Credentials>("attempt", token).await;
     if matches!(result, Err(INVALID)) {
         attempt.expire(&app);
     }
     let credentials = result?;
     let duration = Duration::from_secs(credentials.expires_in).saturating_sub(SUBMISSION_GRACE);
     let deadline = Instant::now().checked_add(duration).ok_or(UNAVAILABLE)?;
-    *attempt = Attempt::new(&app, credentials, View::Exam { deadline });
+    *attempt = Attempt::new(
+        &app,
+        credentials,
+        View::Exam {
+            deadline,
+            disclosed: proctoring,
+        },
+    );
     Ok(())
 }
 
@@ -283,6 +316,35 @@ mod tests {
             serde_json::from_str(r#"{"token":"test-token","expiresIn":600}"#).unwrap();
         assert_eq!(credentials.token, "test-token");
         assert_eq!(credentials.expires_in, 600);
+    }
+
+    #[test]
+    fn ready_view_exposes_only_the_connection_policy() {
+        let policy = serde_json::json!({
+            "events": ["WindowFocus"], "webcam": true, "faceDetection": true,
+            "monitors": "Detect",
+            "screenshots": {"triggers": ["FaceLost"], "maxWidth": 640, "maxHeight": 360}
+        });
+        let connection: Connection = serde_json::from_value(serde_json::json!({
+            "token": "test-token", "expiresIn": 600, "proctoring": policy
+        }))
+        .unwrap();
+        let ready = View::Ready {
+            proctoring: connection.proctoring,
+        };
+        assert_eq!(
+            serde_json::to_value(ready).unwrap(),
+            serde_json::json!({"page": "ready", "proctoring": policy})
+        );
+    }
+
+    #[test]
+    fn connection_requires_an_explicit_policy_even_when_unmonitored() {
+        let credentials = serde_json::json!({"token": "test-token", "expiresIn": 600});
+        assert!(serde_json::from_value::<Connection>(credentials.clone()).is_err());
+        let mut unmonitored = credentials;
+        unmonitored["proctoring"] = serde_json::json!({});
+        assert!(serde_json::from_value::<Connection>(unmonitored).is_ok());
     }
 
     #[test]

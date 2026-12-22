@@ -1,5 +1,6 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { useAttempt } from "../attempt";
+import { ProctorNotice } from "../exam/proctoring/proctoring";
 
 export const Route = createFileRoute("/")({
   component: HomePage,
@@ -10,9 +11,12 @@ function HomePage() {
   if (view.page === "exam") return <Navigate to="/exam" replace />;
   if (view.page === "ready") {
     return (
-      <button disabled={busy} onClick={() => run("start")}>
-        Start Exam Attempt
-      </button>
+      <>
+        <ProctorNotice config={view.proctoring} />
+        <button disabled={busy} onClick={() => run("start", { proctoring: view.proctoring })}>
+          Start Exam Attempt
+        </button>
+      </>
     );
   }
   return (
