@@ -16,7 +16,7 @@ const builds = {
     suffix: "_aarch64.AppImage",
   },
   "linux-i686": {
-    runner: "blacksmith-4vcpu-ubuntu-2204",
+    runner: linux,
     target: "i686-unknown-linux-gnu",
     bundles: "appimage",
     suffix: "_i386.AppImage",
