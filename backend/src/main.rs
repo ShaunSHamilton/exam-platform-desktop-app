@@ -9,7 +9,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 
 mod attempt;
 #[cfg(target_os = "linux")]
-mod microphone;
+mod permission;
 mod update;
 
 fn main() -> ExitCode {
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
 
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
-    let builder = builder.on_permission_request(microphone::permission);
+    let builder = builder.on_permission_request(permission::permission);
 
     let app = match builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {

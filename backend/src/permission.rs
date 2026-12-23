@@ -3,8 +3,10 @@ use tauri::{
     webview::{PermissionKind, PermissionResponse},
 };
 
+/// WebKitGTK refuses everything that is not allowed here. It has no prompt of its own.
 pub fn permission(webview: Webview, kind: PermissionKind) -> PermissionResponse {
-    if !matches!(kind, PermissionKind::Microphone) || webview.label() != "main" {
+    let media = matches!(kind, PermissionKind::Microphone | PermissionKind::Camera);
+    if !media || webview.label() != "main" {
         return PermissionResponse::Default;
     }
 
