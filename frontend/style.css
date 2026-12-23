@@ -144,6 +144,19 @@ dialog header button:hover,
   margin: 0;
 }
 
+.proctor-notice summary {
+  cursor: pointer;
+}
+.proctor-notice .camera {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+.proctor-notice video {
+  width: min(100%, 20rem);
+  transform: scaleX(-1);
+  border-radius: 0.375rem;
+}
 .proctor-notice li + li {
   margin-top: 0.75rem;
 }

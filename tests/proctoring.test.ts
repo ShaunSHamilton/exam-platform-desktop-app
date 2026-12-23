@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
-import { FacePresence } from "../frontend/exam/proctoring/face";
+import { FaceWatch, PictureWatch, isVirtualCamera } from "../frontend/exam/proctoring/vision/watch";
+import { openCamera } from "../frontend/exam/proctoring/camera";
+import { openDetector } from "../frontend/exam/proctoring/vision/detector";
+import { goOffline } from "../frontend/exam/proctoring/vision/offline";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
 import { SoftwareChanges } from "../frontend/exam/proctoring/software";
 import { DisplayChanges } from "../frontend/exam/proctoring/displays";
@@ -53,39 +56,199 @@ test("focus and navigation events and screenshot triggers are independent", asyn
   ]);
 });
 
-test("face loss requires a prior sighting and sustained absence; recovery rearms it", () => {
-  const presence = new FacePresence();
-  const { api, requests } = recorder();
-  const reports = new Reports(api, { faceDetection: true, screenshots }, () => {});
-  const samples = [
-    false,
-    false,
-    false,
-    true,
-    false,
-    true,
-    false,
-    false,
-    false,
-    false,
-    true,
-    false,
-    false,
-    false,
+/** One count for each half second. */
+function watchFaces(counts: number[]) {
+  const watch = new FaceWatch();
+  return counts.flatMap((faces, i) =>
+    watch.next(faces, i * 500).map((signal) => [i / 2, signal] as const),
+  );
+}
+const repeated = (faces: number, seconds: number) => Array<number>(seconds * 2).fill(faces);
+
+test("a face counts as lost after two seconds and as back after one", () => {
+  const counts = [
+    ...repeated(1, 2),
+    ...repeated(0, 1),
+    ...repeated(1, 1),
+    ...repeated(0, 4),
+    1, // A glimpse is not a return.
+    ...repeated(0, 1),
+    ...repeated(1, 3),
   ];
-  const losses: number[] = [];
-  samples.forEach((present, i) => {
-    if (presence.sample(present)) {
-      losses.push(i);
-      reports.signal("q", { kind: "FaceLost" });
-    }
+  expect(watchFaces(counts)).toEqual([
+    [6, { kind: "FaceLost" }],
+    [10.5, { kind: "FaceReturned", absentMs: 5500 }],
+  ]);
+});
+
+test("a face that never shows up is reported too, but later", () => {
+  expect(watchFaces(repeated(0, 20))).toEqual([[10, { kind: "FaceLost" }]]);
+  const watch = new FaceWatch();
+  expect([watch.end(0), watch.end(500)]).toEqual([[{ kind: "FaceLost" }], []]);
+  // The camera works again after a retry.
+  expect([watch.next(1, 4000), watch.next(1, 5000)]).toEqual([
+    [],
+    [{ kind: "FaceReturned", absentMs: 4000 }],
+  ]);
+});
+
+test("what was only suspected does not survive a camera that stops", () => {
+  const watch = new FaceWatch();
+  watch.end(0);
+  expect([watch.next(2, 1000), watch.end(1500)]).toEqual([[], []]);
+  expect([watch.next(2, 60_000), watch.next(2, 61_000)]).toEqual([
+    [],
+    [{ kind: "FaceReturned", absentMs: 60_000 }],
+  ]);
+  expect(watch.next(2, 61_500)).toEqual([{ kind: "MultipleFaces", count: 2 }]);
+});
+
+test("more than one face is reported once until the candidate is alone again", () => {
+  const passing = [...repeated(1, 1), 2, 2, ...repeated(1, 2)];
+  expect(watchFaces(passing)).toEqual([]);
+  expect(watchFaces([2, 1, 1, 2, 1, 1, 2])).toEqual([]);
+  const visit = [2, 2, 1, 2, 3, ...repeated(2, 3), ...repeated(1, 2), ...repeated(2, 3)];
+  expect(watchFaces(visit)).toEqual([[1.5, { kind: "MultipleFaces", count: 2 }]]);
+  const twice = [...repeated(3, 3), ...repeated(1, 6), ...repeated(2, 3)];
+  expect(watchFaces(twice)).toEqual([
+    [1.5, { kind: "MultipleFaces", count: 3 }],
+    [10.5, { kind: "MultipleFaces", count: 2 }],
+  ]);
+});
+
+test("each camera signal needs its own setting", () => {
+  const { api, requests } = recorder();
+  const events = ["FaceLost", "FaceReturned", "MultipleFaces", "VirtualCamera"] as const;
+  const found: ProctorSignal[] = [
+    { kind: "FaceLost" },
+    { kind: "FaceReturned", absentMs: 1 },
+    { kind: "MultipleFaces", count: 2 },
+    { kind: "VirtualCamera", name: "OBS Virtual Camera", blocked: false },
+  ];
+  for (const setting of [
+    {},
+    { faceDetection: true },
+    { multipleFaces: true },
+    { virtualCamera: "Detect" as const },
+  ]) {
+    const reports = new Reports(api, { events: [...events], ...setting }, () => {});
+    found.forEach((signal) => reports.signal("q", signal));
+  }
+  expect(requests.map((request) => "event" in request && request.event.kind)).toEqual([...events]);
+});
+
+test("a covered and a frozen camera are told apart from a working one", () => {
+  const picture = (level: number) => ({ data: new Uint8ClampedArray(64 * 4).fill(level) });
+  const watch = new PictureWatch();
+  expect(watch.next(picture(3), 0)).toBe("dark");
+  expect(watch.next(picture(90), 500)).toBeUndefined();
+  expect(watch.next(picture(90), 10_000)).toBeUndefined();
+  expect(watch.next(picture(90), 10_500)).toBe("frozen");
+  expect(watch.next(picture(91), 11_000)).toBeUndefined();
+});
+
+test("a virtual camera is replaced by the first real one that works", async () => {
+  const stopped: string[] = [];
+  const names: Record<string, string> = { "": "OBS Virtual Camera", b: "ManyCam", d: "Webcam" };
+  const devices = [
+    { kind: "audioinput", label: "Microphone", deviceId: "m" },
+    { kind: "videoinput", label: "OBS Virtual Camera", deviceId: "o" },
+    { kind: "videoinput", label: "", deviceId: "hidden" },
+    { kind: "videoinput", label: "Busy camera", deviceId: "a" },
+    { kind: "videoinput", label: "Looks real", deviceId: "b" },
+    { kind: "videoinput", label: "Webcam", deviceId: "d" },
+  ];
+  const media = {
+    async getUserMedia({ video }: { video: { deviceId?: { exact: string } } }) {
+      const label = names[video.deviceId?.exact ?? ""];
+      if (!label) throw new Error("busy");
+      const track = { label, stop: () => void stopped.push(label) };
+      return { getTracks: () => [track], getVideoTracks: () => [track] };
+    },
+    enumerateDevices: async () => devices,
+  };
+  Object.defineProperty(navigator, "mediaDevices", { value: media, configurable: true });
+  const found: string[] = [];
+  const label = async (mode?: "Detect" | "Block", signal = new AbortController().signal) =>
+    (await openCamera(mode, signal, (name) => void found.push(name))).getVideoTracks()[0]!.label;
+  try {
+    expect([await label(), await label("Detect")]).toEqual(Array(2).fill("OBS Virtual Camera"));
+    expect([found, stopped]).toEqual([["OBS Virtual Camera"], []]);
+    expect(await label("Block")).toBe("Webcam");
+    expect(stopped).toEqual(["ManyCam", "OBS Virtual Camera"]);
+    // A camera test that is closed halfway leaves no camera on.
+    const { enumerateDevices } = media;
+    const controller = new AbortController();
+    media.enumerateDevices = async () => {
+      stopped.length = 0;
+      controller.abort();
+      expect(stopped).toEqual(["OBS Virtual Camera"]);
+      return devices;
+    };
+    await expect(label("Block", controller.signal)).rejects.toThrow();
+    expect(stopped).not.toContain("Webcam");
+    media.enumerateDevices = enumerateDevices;
+    devices.pop();
+    await expect(label("Block")).rejects.toThrow("Virtual cameras are not allowed");
+  } finally {
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+
+test("virtual cameras are recognized by name, and phones and webcams are not", () => {
+  const virtual = ["OBS Virtual Camera", "ManyCam Virtual Webcam", "Dummy video device (0x0000)"];
+  const real = ["Integrated Camera (13d3:5463)", "USB UVCam", "UVCamera", "DroidCam"];
+  expect(virtual.map(isVirtualCamera)).toEqual([true, true, true]);
+  expect(real.map(isVirtualCamera)).toEqual([false, false, false, false]);
+});
+
+test("the face model can only reach files of this app", async () => {
+  const reached: string[] = [];
+  const scope = {
+    location: new URL("tauri://localhost/assets/worker.js"),
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      reached.push(`${String(input)} ${init?.redirect}`);
+      return new Response();
+    },
+    XMLHttpRequest: class {},
+    WebSocket: class {},
+  } as Parameters<typeof goOffline>[0] & { [name: string]: unknown };
+  goOffline(scope);
+  await scope.fetch("/proctoring/face_landmarker.task", { redirect: "follow" });
+  for (const address of ["https://example.com/log", "http://localhost/log", "tauri://elsewhere/"]) {
+    await expect(scope.fetch(address)).rejects.toThrow("Blocked");
+    await expect(scope.fetch(new URL(address))).rejects.toThrow("Blocked");
+  }
+  expect(reached).toEqual(["/proctoring/face_landmarker.task error"]);
+  expect([scope.XMLHttpRequest, scope.WebSocket]).toEqual([undefined, undefined]);
+});
+
+test("the basic face check takes over when the model fails, at once or later", async () => {
+  const closed: string[] = [];
+  const frame = {} as ImageData;
+  const basic = async () => ({
+    full: false,
+    faces: async () => 1,
+    close: () => void closed.push("basic"),
   });
-  expect(losses).toEqual([8, 13]);
-  expect(requests).toHaveLength(2);
-  expect(requests[0]).toMatchObject({
-    kind: "screenshot",
-    event: { kind: "FaceLost", questionId: "q" },
+  const missing = await openDetector({ model: () => Promise.reject(new Error("no SIMD")), basic });
+  expect([missing.full, await missing.faces(frame)]).toEqual([false, 1]);
+  let works = true;
+  const model = async () => ({
+    full: true,
+    faces: async () => {
+      if (!works) throw new Error("too slow");
+      return 2;
+    },
+    close: () => void closed.push("model"),
   });
+  const detector = await openDetector({ model, basic });
+  expect([detector.full, await detector.faces(frame)]).toEqual([true, 2]);
+  works = false;
+  expect(await detector.faces(frame)).toBeUndefined();
+  expect([detector.full, await detector.faces(frame)]).toEqual([false, 1]);
+  detector.close();
+  expect(closed).toEqual(["model", "basic"]);
 });
 
 test("submission waits for pending reports, even on failure, and suspends new ones", async () => {

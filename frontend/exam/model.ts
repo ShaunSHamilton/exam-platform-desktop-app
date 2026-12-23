@@ -3,6 +3,9 @@ export type ProctorSignal =
   | { kind: "QuestionNavigation"; toQuestionId: string }
   | { kind: "QuestionSubmission" }
   | { kind: "FaceLost" }
+  | { kind: "FaceReturned"; absentMs: number }
+  | { kind: "MultipleFaces"; count: number }
+  | { kind: "VirtualCamera"; name: string; blocked: boolean }
   | { kind: "WindowState"; minimized: boolean }
   | { kind: "RestrictedInput"; input: RestrictedInput; blocked: boolean }
   | { kind: "Interval" }
@@ -29,6 +32,7 @@ export type Monitor =
   | "Displays"
   | "Camera"
   | "FaceDetection"
+  | "FaceModel"
   | "Software";
 export type RestrictedInput = "Copy" | "Cut" | "Paste" | "ContextMenu" | "Print" | "PrintScreen";
 export type ProctorEvent = ProctorSignal & { questionId: string; at: number };
@@ -36,6 +40,8 @@ export type Proctoring = {
   events?: Exclude<ProctorSignal["kind"], "Interval">[];
   webcam?: boolean;
   faceDetection?: boolean;
+  multipleFaces?: boolean;
+  virtualCamera?: "Detect" | "Block";
   screenshots?: {
     triggers: ProctorSignal["kind"][];
     maxWidth: number;

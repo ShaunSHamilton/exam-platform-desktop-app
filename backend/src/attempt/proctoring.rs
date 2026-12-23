@@ -22,6 +22,9 @@ pub(super) enum Trigger {
     QuestionNavigation,
     QuestionSubmission,
     FaceLost,
+    FaceReturned,
+    MultipleFaces,
+    VirtualCamera,
     WindowState,
     RestrictedInput,
     Interval,
@@ -40,6 +43,7 @@ enum Component {
     Displays,
     Camera,
     FaceDetection,
+    FaceModel,
     Software,
 }
 
@@ -66,6 +70,16 @@ enum Details {
     },
     QuestionSubmission,
     FaceLost,
+    FaceReturned {
+        absent_ms: u64,
+    },
+    MultipleFaces {
+        count: u32,
+    },
+    VirtualCamera {
+        name: String,
+        blocked: bool,
+    },
     WindowState {
         minimized: bool,
     },
@@ -127,6 +141,9 @@ impl Event {
             Details::QuestionNavigation { .. } => Trigger::QuestionNavigation,
             Details::QuestionSubmission => Trigger::QuestionSubmission,
             Details::FaceLost => Trigger::FaceLost,
+            Details::FaceReturned { .. } => Trigger::FaceReturned,
+            Details::MultipleFaces { .. } => Trigger::MultipleFaces,
+            Details::VirtualCamera { .. } => Trigger::VirtualCamera,
             Details::WindowState { .. } => Trigger::WindowState,
             Details::RestrictedInput { .. } => Trigger::RestrictedInput,
             Details::Interval => Trigger::Interval,
@@ -170,6 +187,12 @@ enum MonitorMode {
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
+enum CameraMode {
+    Detect,
+    Block,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 enum InputMode {
     Detect,
     Block,
@@ -183,6 +206,10 @@ pub struct Policy {
     screenshots: Option<Screenshots>,
     webcam: bool,
     face_detection: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    multiple_faces: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    virtual_camera: Option<CameraMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     monitors: Option<MonitorMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -245,7 +272,9 @@ impl Policy {
 
     fn detects(&self, trigger: Trigger) -> bool {
         match trigger {
-            Trigger::FaceLost => self.face_detection,
+            Trigger::FaceLost | Trigger::FaceReturned => self.face_detection,
+            Trigger::MultipleFaces => self.multiple_faces,
+            Trigger::VirtualCamera => self.virtual_camera.is_some(),
             Trigger::RestrictedInput => self.restricted_input.is_some(),
             Trigger::Displays => self.monitors.is_some(),
             Trigger::Software => self.software.is_some(),

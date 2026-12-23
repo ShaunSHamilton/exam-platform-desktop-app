@@ -1,53 +1,40 @@
-import PicoFace from "picoface";
+import { openDetector } from "./vision/detector";
+import { PictureWatch, type PictureProblem } from "./vision/watch";
+import type { Wait } from "./wait";
 
-export class FacePresence {
-  private seen = false;
-  private misses = 0;
+const everyMs = 500;
+const width = 640;
 
-  sample(present: boolean) {
-    this.misses = present ? 0 : this.misses + 1;
-    if (present) this.seen = true;
-    return this.misses >= 3 && this.lost();
-  }
+export type Sample = { faces: number; full: boolean; problem?: PictureProblem };
 
-  lost() {
-    const wasPresent = this.seen;
-    this.seen = false;
-    return wasPresent;
-  }
-}
-
-export async function watchFace(
+/** Counts faces about twice a second until stopped. Pictures never leave this device. */
+export async function watchFaces(
   video: HTMLVideoElement,
   signal: AbortSignal,
-  onSample: (present: boolean) => void,
+  wait: Wait,
+  onSample: (sample: Sample) => void,
 ) {
-  const response = await fetch("/proctoring/classifier.dat", { signal });
-  if (!response.ok) throw new Error();
-  const cascade = await response.arrayBuffer();
-  signal.throwIfAborted();
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error();
-  canvas.width = 320;
-  canvas.height = Math.round((320 * video.videoHeight) / video.videoWidth);
-  const detect = PicoFace(cascade, { initialsize: 0.15, rotation: [0, 30, 330], memory: 3 });
-  const stop = () => detect.terminate();
-  signal.addEventListener("abort", stop, { once: true });
+  const detector = await openDetector();
   try {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("No canvas.");
+    const picture = new PictureWatch();
     while (!signal.aborted) {
-      if (video.paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        onSample(false);
-      } else {
+      const shown = !video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+      if (shown && video.videoWidth > 0) {
+        canvas.width = width;
+        canvas.height = Math.round((width * video.videoHeight) / video.videoWidth);
         context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const faces = await detect(context.getImageData(0, 0, canvas.width, canvas.height));
+        const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+        const problem = picture.next(frame, performance.now());
+        const faces = await detector.faces(frame);
         if (signal.aborted) return;
-        onSample(faces.some(({ q }) => q > 30));
-      }
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 500));
+        if (faces !== undefined) onSample({ faces, full: detector.full, problem });
+      } else onSample({ faces: 0, full: detector.full });
+      await wait(everyMs);
     }
   } finally {
-    signal.removeEventListener("abort", stop);
-    stop();
+    detector.close();
   }
 }
