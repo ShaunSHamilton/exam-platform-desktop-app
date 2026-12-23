@@ -20,6 +20,17 @@ export class ExamError extends Error {
   }
 }
 
+/** No response arrived at all. */
+export const unreachable = 0;
+/** The app could not read the screen, so there was nothing to send. */
+export const notCaptured = 424;
+
+export function transient(error: unknown) {
+  return (
+    error instanceof ExamError && [unreachable, 408, 500, 502, 503, 504].includes(error.status)
+  );
+}
+
 export class ExamApi {
   constructor(private readonly request: Transport) {}
 

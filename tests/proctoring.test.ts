@@ -3,6 +3,7 @@ import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
+import { watchSuspend } from "../frontend/exam/proctoring/wait";
 import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
 import { jitter } from "../frontend/exam/proctoring/proctoring";
 import { Reports } from "../frontend/exam/proctoring/reports";
@@ -300,6 +301,52 @@ describe("window focus", () => {
     await away();
     expect(seen).toEqual([false]);
   });
+});
+
+test("a monitoring feature is reported when it stops and starts, not every time", async () => {
+  const sent: unknown[] = [];
+  const problems: unknown[] = [];
+  let status = 424;
+  const api = new ExamApi(async (request) => {
+    if (request.kind === "event") sent.push(request.event);
+    return new Response(null, { status: request.kind === "screenshot" ? status : 204 });
+  });
+  const reports = new Reports(api, { events: ["MonitoringStatus"], screenshots }, (...problem) =>
+    problems.push(problem),
+  );
+  for (status of [204, 424, 424, 204, 204]) {
+    await reports.signal("a", navigation);
+    await Bun.sleep(0);
+  }
+  const event = { kind: "MonitoringStatus", component: "Screenshots", questionId: "a" };
+  expect(sent).toMatchObject([
+    { ...event, working: false },
+    { ...event, working: true },
+  ]);
+  expect(problems).toEqual([
+    ["screenshots", true],
+    ["screenshots", false],
+  ]);
+  reports.status("a", "Camera", true);
+  expect(sent).toHaveLength(2);
+});
+
+test("a computer that slept is reported once with the missed time", async () => {
+  let time = 0;
+  const beats: (() => void)[] = [];
+  const missed: number[] = [];
+  const stop = watchSuspend(
+    () => new Promise((beat) => beats.push(beat)),
+    (ms) => missed.push(ms),
+    () => time,
+  );
+  for (const elapsed of [5_000, 9_000, 605_000, 5_000]) {
+    time += elapsed;
+    beats.pop()!();
+    await Bun.sleep(0);
+  }
+  expect(missed).toEqual([600_000]);
+  stop();
 });
 
 test("repeat captures while away send a screenshot without another event", async () => {

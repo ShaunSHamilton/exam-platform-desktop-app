@@ -5,7 +5,17 @@ export type ProctorSignal =
   | { kind: "FaceLost" }
   | { kind: "WindowState"; minimized: boolean }
   | { kind: "RestrictedInput"; input: RestrictedInput; blocked: boolean }
-  | { kind: "Interval" };
+  | { kind: "Interval" }
+  | { kind: "ConnectionLost"; offlineMs: number }
+  | { kind: "Suspended"; durationMs: number }
+  | { kind: "MonitoringStatus"; component: Monitor; working: boolean };
+export type Monitor =
+  | "Screenshots"
+  | "ExamWindow"
+  | "ContentProtection"
+  | "Displays"
+  | "Camera"
+  | "FaceDetection";
 export type RestrictedInput = "Copy" | "Cut" | "Paste" | "ContextMenu" | "Print" | "PrintScreen";
 export type ProctorEvent = ProctorSignal & { questionId: string; at: number };
 export type Proctoring = {
@@ -18,6 +28,7 @@ export type Proctoring = {
     maxHeight: number;
     intervalSeconds?: number;
     awaySeconds?: number;
+    required?: boolean;
   };
   monitors?: "Detect" | "AllowDisable";
   restrictedInput?: "Detect" | "Block";

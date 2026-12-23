@@ -207,6 +207,50 @@ fn the_switched_app_is_named_natively_and_never_by_the_page() {
 }
 
 #[test]
+fn outage_and_status_reports_survive_the_body_and_the_query() {
+    let desktop = Desktop::new().unwrap();
+    let triggers = json!(["ConnectionLost", "Suspended", "MonitoringStatus"]);
+    let policy = Policy::from_paper(&json!({"proctoring": {
+        "events": triggers,
+        "screenshots": {"triggers":triggers, "maxWidth":640, "maxHeight":360, "required":true}
+    }}))
+    .unwrap();
+    assert!(policy.requires_screenshots());
+    for (event, expected) in [
+        (
+            json!({"kind":"ConnectionLost", "at":1, "questionId":"q", "offlineMs":4500}),
+            "offlineMs=4500",
+        ),
+        (
+            json!({"kind":"Suspended", "at":1, "questionId":"q", "durationMs":60000}),
+            "durationMs=60000",
+        ),
+        (
+            json!({"kind":"MonitoringStatus", "at":1, "questionId":"q", "component":"Camera", "working":false}),
+            "component=Camera&working=false",
+        ),
+    ] {
+        let build = |kind: &str| {
+            let operation = serde_json::from_value(json!({"kind":kind,"event":event})).unwrap();
+            let (request, _) = desktop
+                .delivery_request(operation, "test-token", &policy)
+                .unwrap();
+            request.build().unwrap()
+        };
+        let body = build("event");
+        let body: Value = serde_json::from_slice(body.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body, event);
+        assert!(
+            build("screenshot")
+                .url()
+                .query()
+                .unwrap()
+                .ends_with(expected)
+        );
+    }
+}
+
+#[test]
 fn question_ids_cannot_remove_path_segments() {
     let desktop = Desktop::new().unwrap();
     for id in ["", ".", ".."] {

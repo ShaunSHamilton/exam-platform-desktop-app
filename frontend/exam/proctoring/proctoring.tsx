@@ -1,11 +1,14 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useEffectEvent, useState } from "react";
-import type { Proctoring, ProctorSignal, RestrictedInput } from "../model";
+import { useConnection } from "../connection";
+import type { Monitor, Proctoring, ProctorSignal, RestrictedInput } from "../model";
 import { Camera } from "./camera";
 import { Displays } from "./displays";
 import { FocusWatch } from "./focus";
 import { watchInput } from "./input";
-import { nativeWait, repeat } from "./wait";
+import { nativeWait, repeat, watchSuspend } from "./wait";
 import { Reports, sendsEvent, takesScreenshot, watches } from "./reports";
 
 const labels: Record<ProctorSignal["kind"], string> = {
@@ -16,6 +19,9 @@ const labels: Record<ProctorSignal["kind"], string> = {
   WindowState: "minimizing or restoring the exam window",
   RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
   Interval: "a timer",
+  ConnectionLost: "lost connections",
+  Suspended: "the computer sleeping or pausing the app",
+  MonitoringStatus: "monitoring features that stop or start working",
 };
 const triggers = Object.keys(labels) as ProctorSignal["kind"][];
 
@@ -72,7 +78,7 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
               </>
             )}
             Close private windows and notifications. Screenshots can include other apps and the
-            camera preview.
+            camera preview. <ScreenshotCheck required={config.screenshots?.required === true} />
           </li>
         )}
         {config.webcam === true && <li>You’ll see a live camera preview.</li>}
@@ -103,6 +109,34 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
   );
 }
 
+function ScreenshotCheck({ required }: { required: boolean }) {
+  const [works, setWorks] = useState<boolean>();
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let stopped = false;
+    setWorks(undefined);
+    void invoke<boolean>("check_screenshots")
+      .catch(() => false)
+      .then((next) => {
+        if (!stopped) setWorks(next);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [retry]);
+  if (works === undefined)
+    return <span role="status">Testing a screenshot now. It is not kept or sent.</span>;
+  if (works) return <span role="status">Screenshots work on this computer.</span>;
+  return (
+    <span role="alert">
+      Screenshots do not work on this computer. Allow this app to record the screen in your system
+      settings, then restart the app.{" "}
+      {required ? "You cannot start this exam without them." : "You can still start the exam."}{" "}
+      <button onClick={() => setRetry(retry + 1)}>Test again</button>
+    </span>
+  );
+}
+
 export function ProctoringControls({
   reports,
   questionId,
@@ -112,6 +146,39 @@ export function ProctoringControls({
 }) {
   const { config } = reports;
   const [windowError, setWindowError] = useState(false);
+  const onStatus = useEffectEvent((component: Monitor, working: boolean) =>
+    reports.status(questionId, component, working),
+  );
+  const status = (component: Monitor, working: boolean) =>
+    reports.status(questionId, component, working);
+  useEffect(() => {
+    if (windowError) onStatus("ExamWindow", false);
+  }, [windowError]);
+
+  useConnection((offlineMs) => {
+    if (watches(config, "ConnectionLost")) {
+      void reports.signal(questionId, { kind: "ConnectionLost", offlineMs });
+    }
+  });
+
+  const watchSleep = watches(config, "Suspended");
+  const onResume = useEffectEvent((durationMs: number) =>
+    reports.signal(questionId, { kind: "Suspended", durationMs }),
+  );
+  useEffect(() => {
+    if (!watchSleep) return;
+    return watchSuspend(nativeWait, (ms) => void onResume(ms));
+  }, [watchSleep]);
+
+  const { contentProtection } = config;
+  useEffect(() => {
+    if (!contentProtection) return;
+    const listener = listen<boolean>("protection-changed", ({ payload }) =>
+      onStatus("ContentProtection", payload),
+    );
+    return () => void listener.then((off) => off()).catch(() => undefined);
+  }, [contentProtection]);
+
   const watchFocus = watches(config, "WindowFocus");
   const awaySeconds = takesScreenshot(config, "WindowFocus")
     ? config.screenshots?.awaySeconds
@@ -202,13 +269,19 @@ export function ProctoringControls({
       <div className="monitoring">
         <span>Monitoring on</span>
         {windowError && <span role="alert">Could not monitor the exam window.</span>}
-        {config.monitors && <Displays allowDisable={config.monitors === "AllowDisable"} />}
+        {config.monitors && (
+          <Displays
+            allowDisable={config.monitors === "AllowDisable"}
+            onStatus={(working) => status("Displays", working)}
+          />
+        )}
       </div>
       {(config.webcam === true || config.faceDetection === true) && (
         <Camera
           preview={config.webcam === true}
           detect={config.faceDetection === true}
           onLost={() => reports.signal(questionId, { kind: "FaceLost" })}
+          onStatus={status}
         />
       )}
     </>

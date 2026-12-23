@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, vi } from "bun:test";
+import { ExamError } from "../frontend/exam/api";
 import { Draft } from "../frontend/exam/draft";
 import { completion, type Answer, type Progress, type Task } from "../frontend/exam/model";
 
@@ -32,6 +33,34 @@ describe("save before leaving", () => {
     expect(draft.discard()).toEqual(first);
     expect(await draft.flush()).toBe(true);
     expect(sent).toEqual([first, last]);
+  });
+  test("an outage retries the newest edit by itself; a refusal does not", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const [status, tries] of [
+        [0, 3],
+        [403, 1],
+      ] as const) {
+        const sent: Answer[] = [];
+        const states: string[] = [];
+        const draft = new Draft(
+          async (answer) => {
+            sent.push(answer);
+            if (sent.length < 3) throw new ExamError(status);
+          },
+          (state) => states.push(state),
+        );
+        draft.change(last);
+        for (let i = 0; i < 20; i++) {
+          vi.advanceTimersByTime(1000);
+          for (let j = 0; j < 8; j++) await Promise.resolve();
+        }
+        expect(sent).toHaveLength(tries);
+        expect(states.at(-1)).toBe(status === 0 ? "saved" : "failed");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
   test("serializes edits made during an outstanding save", async () => {
     const gate = Promise.withResolvers<void>();

@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::AtomicUsize,
+    time::{Duration, Instant},
+};
 
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
@@ -11,6 +14,7 @@ use crate::update::Updates;
 pub mod delivery;
 pub mod displays;
 mod foreground;
+pub mod link;
 mod proctoring;
 mod shield;
 
@@ -20,6 +24,8 @@ const INVALID_LINK: &str = "Invalid link. Open the matching desktop app from the
 const INVALID_CODE: &str = "Invalid launch code. Copy a new code from the web app.";
 const REDEEMED: &str = "Launch code expired or already used. Reconnect from the web app.";
 const IN_PROGRESS: &str = "An exam is already in progress.";
+const NO_SCREENSHOTS: &str =
+    "This exam needs screenshots, and they do not work on this computer. Fix this, then try again.";
 const SUBMISSION_GRACE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Deserialize)]
@@ -122,6 +128,9 @@ pub struct Desktop {
     client: Client,
     attempt: Mutex<Attempt>,
     switches: foreground::Switches,
+    link: link::Link,
+    reports: Mutex<()>,
+    queued: AtomicUsize,
 }
 
 fn launch_code(url: &Url, api: &Url) -> Option<String> {
@@ -166,6 +175,9 @@ impl Desktop {
             client,
             attempt: Mutex::default(),
             switches: foreground::Switches::default(),
+            link: link::Link::default(),
+            reports: Mutex::default(),
+            queued: AtomicUsize::new(0),
         })
     }
 
@@ -283,6 +295,16 @@ pub async fn view(desktop: State<'_, Desktop>) -> Result<View, ()> {
     Ok(desktop.attempt.lock().await.view.clone())
 }
 
+/// Takes a screenshot and throws it away, so that problems and permission prompts come up before
+/// the timer starts.
+#[tauri::command]
+pub async fn check_screenshots(app: AppHandle, desktop: State<'_, Desktop>) -> Result<bool, ()> {
+    if !matches!(desktop.attempt.lock().await.view, View::Ready { .. }) {
+        return Err(());
+    }
+    Ok(proctoring::works(&app.state::<ExamShield>()).await)
+}
+
 /// Protection outlives the attempt until the page has removed the questions.
 #[tauri::command]
 pub async fn exam_hidden(app: AppHandle, desktop: State<'_, Desktop>) -> Result<(), ()> {
@@ -312,6 +334,9 @@ pub async fn start(
         return Err("Exam monitoring has changed. Review the settings before starting.");
     }
     updates.require(&app).await?;
+    if proctoring.requires_screenshots() && !proctoring::works(&app.state::<ExamShield>()).await {
+        return Err(NO_SCREENSHOTS);
+    }
     let token = attempt.token.as_deref().ok_or(INVALID)?;
     let result = desktop.credentials::<Credentials>("attempt", token).await;
     if matches!(result, Err(INVALID)) {

@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -9,6 +12,7 @@ use tracing::Instrument;
 use super::{
     Attempt, Desktop, ExamShield, View,
     foreground::Foreground,
+    link::{Backoff, UNREACHABLE},
     proctoring::{self, Event, Policy, Size},
 };
 
@@ -139,6 +143,7 @@ impl Desktop {
             Operation::Screenshot { event } => (
                 self.request(Method::POST, &["attempt", "screenshots"], token)
                     .query(&event)
+                    .timeout(Duration::from_secs(60))
                     .header(CONTENT_TYPE, "image/jpeg"),
                 Expected::Screenshot(policy.screenshot(&event).ok_or(StatusCode::FORBIDDEN)?),
             ),
@@ -147,6 +152,57 @@ impl Desktop {
                 Expected::Submission,
             ),
         })
+    }
+}
+
+/// Screenshots wait in memory during an outage. Past this limit new ones are dropped.
+const MAX_QUEUED_BYTES: usize = 128 * 1024 * 1024;
+
+struct Queued<'a>(&'a AtomicUsize, usize);
+
+impl<'a> Queued<'a> {
+    fn new(total: &'a AtomicUsize, bytes: usize) -> Option<Self> {
+        let before = total.fetch_add(bytes, Ordering::Relaxed);
+        let queued = Self(total, bytes);
+        (before + bytes <= MAX_QUEUED_BYTES).then_some(queued)
+    }
+}
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::Relaxed);
+    }
+}
+
+impl Desktop {
+    /// Sends proctoring reports one at a time, oldest first, and retries through outages.
+    async fn persist(
+        &self,
+        app: &AppHandle,
+        request: RequestBuilder,
+        expected: Expected,
+        token: &str,
+    ) -> Result<Reply, u16> {
+        let _turn = self.reports.lock().await;
+        let mut backoff = Backoff::default();
+        loop {
+            if self.attempt.lock().await.token.as_deref() != Some(token) {
+                return Err(StatusCode::UNAUTHORIZED.as_u16());
+            }
+            let copy = request
+                .try_clone()
+                .ok_or(StatusCode::BAD_REQUEST.as_u16())?;
+            let result = send(copy, expected).await;
+            self.link.observe(app, &result);
+            let delay = result
+                .as_ref()
+                .err()
+                .and_then(|status| backoff.next(*status));
+            match delay {
+                Some(delay) => self.link.pause(delay).await,
+                None => return result,
+            }
+        }
     }
 }
 
@@ -173,15 +229,12 @@ async fn audio(response: Response) -> Result<Reply, StatusCode> {
     })
 }
 
-async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, StatusCode> {
-    let response = request
-        .send()
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, u16> {
+    let response = request.send().await.map_err(|_| UNREACHABLE)?;
     if !response.status().is_success() {
-        return Err(response.status());
+        return Err(response.status().as_u16());
     }
-    match expected {
+    let reply = match expected {
         Expected::Paper | Expected::Json => response
             .json()
             .await
@@ -189,7 +242,8 @@ async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, Stat
             .map_err(|_| StatusCode::BAD_GATEWAY),
         Expected::Audio => audio(response).await,
         Expected::Empty | Expected::Screenshot(_) | Expected::Submission => Ok(Reply::Empty),
-    }
+    };
+    reply.map_err(|status| status.as_u16())
 }
 
 /// Webview timers slow to once a minute while the exam window is hidden. Native timers do not.
@@ -266,11 +320,11 @@ async fn deliver_inner(
     let View::Exam { deadline, .. } = attempt.view else {
         return Err(StatusCode::UNAUTHORIZED.as_u16());
     };
-    if matches!(
+    let report = matches!(
         operation,
         Operation::Event { .. } | Operation::Screenshot { .. }
-    ) && Instant::now() >= deadline
-    {
+    );
+    if report && Instant::now() >= deadline {
         return Err(StatusCode::FORBIDDEN.as_u16());
     }
     let token = attempt
@@ -281,6 +335,7 @@ async fn deliver_inner(
         .delivery_request(operation, &token, &attempt.proctoring)
         .map_err(|status| status.as_u16())?;
     let submitting = matches!(expected, Expected::Submission);
+    let mut queued = None;
     let submission_guard = submitting.then_some(attempt);
     let request = if let Expected::Screenshot(size) = expected {
         let shield = app.state::<ExamShield>();
@@ -297,11 +352,22 @@ async fn deliver_inner(
         if desktop.attempt.lock().await.token.as_ref() != Some(&token) {
             return Err(StatusCode::UNAUTHORIZED.as_u16());
         }
+        queued = Some(
+            Queued::new(&desktop.queued, shot.bytes.len())
+                .ok_or(StatusCode::INSUFFICIENT_STORAGE.as_u16())?,
+        );
         request.body(shot.bytes)
     } else {
         request
     };
-    let result = send(request, expected).await;
+    let result = if report {
+        desktop.persist(&app, request, expected, &token).await
+    } else {
+        let result = send(request, expected).await;
+        desktop.link.observe(&app, &result);
+        result
+    };
+    drop(queued);
     let mut attempt = match submission_guard {
         Some(guard) => guard,
         None => desktop.attempt.lock().await,
@@ -317,9 +383,9 @@ async fn deliver_inner(
             }
             attempt.proctoring = policy;
         }
-        Err(status) if *status == StatusCode::UNAUTHORIZED => attempt.expire(&app),
+        Err(status) if *status == StatusCode::UNAUTHORIZED.as_u16() => attempt.expire(&app),
         Ok(_) if submitting => *attempt = Attempt::default(),
         _ => {}
     }
-    result.map_err(|status| status.as_u16())
+    result
 }

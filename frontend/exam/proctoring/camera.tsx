@@ -5,16 +5,19 @@ export function Camera({
   preview,
   detect,
   onLost,
+  onStatus,
 }: {
   preview: boolean;
   detect: boolean;
   onLost: () => void;
+  onStatus: (component: "Camera" | "FaceDetection", working: boolean) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("Starting camera…");
   const lost = useEffectEvent(onLost);
+  const report = useEffectEvent(onStatus);
 
   useEffect(() => {
     const player = video.current!;
@@ -27,10 +30,11 @@ export function Camera({
       stream?.getTracks().forEach((track) => track.stop());
       player.srcObject = null;
     }
-    function fail(message: string) {
+    function fail(message: string, component: "Camera" | "FaceDetection" = "Camera") {
       if (signal.aborted) return;
       stop();
       setError(message);
+      report(component, false);
     }
     async function start() {
       setError("");
@@ -53,12 +57,14 @@ export function Camera({
       await player.play();
       if (signal.aborted) return;
       setStatus(detect ? "Checking face…" : "Camera on");
+      report("Camera", true);
       if (detect) {
         await watchFace(player, signal, (found) => {
+          report("FaceDetection", true);
           const present = found && !track.muted;
           setStatus(present ? "Face detected" : "No face detected");
           if (presence.sample(present)) lost();
-        }).catch(() => fail("Face check unavailable."));
+        }).catch(() => fail("Face check unavailable.", "FaceDetection"));
       }
     }
     queueMicrotask(() => {

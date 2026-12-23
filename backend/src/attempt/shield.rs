@@ -3,6 +3,8 @@ use std::{
     time::Duration,
 };
 
+use tauri::Emitter;
+
 const ACK: Duration = Duration::from_secs(1);
 const TRIES: usize = 3;
 
@@ -29,6 +31,7 @@ pub(super) trait Surface: Send + Sync + 'static {
     fn protect(&self, on: bool) -> bool;
     /// Blocks until the screen shows the last change.
     fn composited(&self);
+    fn report(&self, working: bool);
 }
 
 impl<W: Surface> Clone for Shield<W> {
@@ -67,6 +70,7 @@ impl<W: Surface> Shield<W> {
             if !applied {
                 tracing::error!(on, "could not change exam window protection");
             }
+            inner.surface.report(applied);
             if let Some(visible) = visible {
                 let _ = visible.send(applied && !on);
             }
@@ -145,6 +149,10 @@ impl<W: Surface> Drop for Lease<W> {
 pub(super) struct ExamWindow(pub tauri::WebviewWindow);
 
 impl Surface for ExamWindow {
+    fn report(&self, working: bool) {
+        let _ = self.0.emit("protection-changed", working);
+    }
+
     fn queue(&self, task: Task) -> bool {
         self.0.run_on_main_thread(task).is_ok()
     }
@@ -203,6 +211,7 @@ mod tests {
             works
         }
         fn composited(&self) {}
+        fn report(&self, _: bool) {}
     }
 
     impl Window {

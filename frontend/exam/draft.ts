@@ -1,3 +1,4 @@
+import { transient } from "./api";
 import type { Answer } from "./model";
 
 export type SaveState = "pending" | "saved" | "failed";
@@ -7,6 +8,7 @@ export class Draft {
   private pending?: Answer;
   private writing?: Promise<boolean>;
   private timeout?: ReturnType<typeof setTimeout>;
+  private failures = 0;
 
   constructor(
     private readonly save: (answer: Answer) => Promise<void>,
@@ -42,9 +44,15 @@ export class Draft {
         try {
           await this.save(answer);
           this.saved = answer;
-        } catch {
+          this.failures = 0;
+        } catch (error) {
           this.pending ??= answer;
           this.report("failed");
+          if (transient(error)) {
+            const delay = Math.min(2000 * 2 ** this.failures++, 30_000);
+            clearTimeout(this.timeout);
+            this.timeout = setTimeout(() => void this.flush(), delay);
+          }
           return false;
         }
       }

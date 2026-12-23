@@ -20,6 +20,19 @@ pub(super) enum Trigger {
     WindowState,
     RestrictedInput,
     Interval,
+    ConnectionLost,
+    Suspended,
+    MonitoringStatus,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Component {
+    Screenshots,
+    ExamWindow,
+    ContentProtection,
+    Displays,
+    Camera,
+    FaceDetection,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -53,6 +66,18 @@ enum Details {
         blocked: bool,
     },
     Interval,
+    #[serde(rename_all = "camelCase")]
+    ConnectionLost {
+        offline_ms: u64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Suspended {
+        duration_ms: u64,
+    },
+    MonitoringStatus {
+        component: Component,
+        working: bool,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -88,6 +113,9 @@ impl Event {
             Details::WindowState { .. } => Trigger::WindowState,
             Details::RestrictedInput { .. } => Trigger::RestrictedInput,
             Details::Interval => Trigger::Interval,
+            Details::ConnectionLost { .. } => Trigger::ConnectionLost,
+            Details::Suspended { .. } => Trigger::Suspended,
+            Details::MonitoringStatus { .. } => Trigger::MonitoringStatus,
         }
     }
 }
@@ -107,6 +135,8 @@ struct Screenshots {
     interval_seconds: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     away_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    required: bool,
     #[serde(flatten)]
     size: Size,
 }
@@ -168,6 +198,12 @@ impl Policy {
         Ok(policy)
     }
 
+    pub(super) fn requires_screenshots(&self) -> bool {
+        self.screenshots
+            .as_ref()
+            .is_some_and(|shots| shots.required)
+    }
+
     fn detects(&self, trigger: Trigger) -> bool {
         match trigger {
             Trigger::FaceLost => self.face_detection,
@@ -179,7 +215,10 @@ impl Policy {
             Trigger::WindowFocus
             | Trigger::QuestionNavigation
             | Trigger::QuestionSubmission
-            | Trigger::WindowState => true,
+            | Trigger::WindowState
+            | Trigger::ConnectionLost
+            | Trigger::Suspended
+            | Trigger::MonitoringStatus => true,
         }
     }
 
@@ -232,45 +271,136 @@ fn display(shown: Option<Foreground>) -> Option<xcap::Monitor> {
         .find(|m| single || m.is_primary().unwrap_or(false))
 }
 
+/// The status the page gets when the screen could not be read.
+pub(super) const NOT_CAPTURED: StatusCode = StatusCode::FAILED_DEPENDENCY;
+const CAPTURE_RETRY: Duration = Duration::from_millis(500);
+const CAPTURE_LIMIT: Duration = Duration::from_secs(5);
+
+struct Failure {
+    reason: String,
+    /// The screen can be locked or changing. A system call that never returned is not worth more.
+    retry: bool,
+}
+
+impl<T: ToString> From<T> for Failure {
+    fn from(reason: T) -> Self {
+        Self {
+            reason: reason.to_string(),
+            retry: true,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod permission {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    /// Without permission macOS returns the wallpaper instead of an error.
+    pub fn granted() -> bool {
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
+    pub fn request() {
+        unsafe { CGRequestScreenCaptureAccess() };
+    }
+}
+
+/// Lock and permission screens can return a frame of one flat color instead of an error.
+fn blank(frame: &RgbaImage) -> bool {
+    let mut pixels = frame.pixels().step_by(97);
+    let first = pixels.next();
+    pixels.all(|pixel| Some(pixel) == first)
+}
+
+pub(super) async fn works(shield: &ExamShield) -> bool {
+    #[cfg(target_os = "macos")]
+    if !permission::granted() {
+        permission::request();
+    }
+    let size = Size {
+        max_width: 320,
+        max_height: 320,
+    };
+    capture(size, None, shield).await.is_ok()
+}
+
 /// Returns `None` when the candidate came back before the window they opened could be captured.
 pub(super) async fn capture(
     size: Size,
     shown: Option<Foreground>,
     shield: &ExamShield,
 ) -> Result<Option<Screenshot>, StatusCode> {
+    let mut failure = match capture_once(size, shown, shield).await {
+        Ok(shot) => return Ok(shot),
+        Err(failure) => failure,
+    };
+    if failure.retry {
+        tokio::time::sleep(CAPTURE_RETRY).await;
+        failure = match capture_once(size, shown, shield).await {
+            Ok(shot) => return Ok(shot),
+            Err(failure) => failure,
+        };
+    }
+    tracing::warn!(target: "proctoring", reason = failure.reason, "no screenshot");
+    Err(NOT_CAPTURED)
+}
+
+fn stuck() -> Failure {
+    Failure {
+        reason: "the capture never finished".into(),
+        retry: false,
+    }
+}
+
+async fn capture_once(
+    size: Size,
+    shown: Option<Foreground>,
+    shield: &ExamShield,
+) -> Result<Option<Screenshot>, Failure> {
     static CAPTURES: Semaphore = Semaphore::const_new(2);
-    let permit = tokio::time::timeout(Duration::from_secs(5), CAPTURES.acquire())
+    let permit = tokio::time::timeout(CAPTURE_LIMIT, CAPTURES.acquire())
         .await
         .ok()
         .and_then(Result::ok)
-        .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+        .ok_or_else(stuck)?;
     // Dropping either copy hides the exam again, so a capture that hangs cannot keep it visible.
     let lease = shield.lease();
     let visible = lease.clone();
     let task = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
+        #[cfg(target_os = "macos")]
+        if !permission::granted() {
+            return Err("no screen recording permission".into());
+        }
         // The wait for a permit can outlast the visit, or the candidate can move on again.
         let shown = shown.map(|seen| match foreground::current() {
             Foreground::Unknown => seen,
             now => now,
         });
         if shown == Some(Foreground::Exam) {
-            return Some(None);
+            return Ok(None);
         }
-        let display = display(shown)?;
+        let display = display(shown).ok_or("no display")?;
         if !visible.lower() {
-            return None;
+            return Err("the exam window stayed hidden".into());
         }
         let frame = display.capture_image();
         drop(visible);
-        jpeg(frame.ok()?, size).map(Some)
+        let frame = frame.map_err(|err| err.to_string())?;
+        if blank(&frame) {
+            return Err("blank frame".into());
+        }
+        let shot = jpeg(frame, size).ok_or("could not encode")?;
+        Ok(Some(shot))
     });
-    tokio::time::timeout(Duration::from_secs(5), task)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+    match tokio::time::timeout(CAPTURE_LIMIT, task).await {
+        Ok(result) => result?,
+        Err(_) => Err(stuck()),
+    }
 }
 
 #[cfg(test)]
@@ -296,6 +426,16 @@ mod tests {
                 image::load_from_memory_with_format(&shot.bytes, image::ImageFormat::Jpeg).unwrap();
             assert_eq!(image.dimensions(), expected);
         }
+    }
+
+    #[test]
+    fn a_flat_frame_is_not_evidence() {
+        let mut frame = RgbaImage::new(200, 100);
+        assert!(blank(&frame));
+        frame
+            .enumerate_pixels_mut()
+            .for_each(|(x, _, pixel)| pixel.0[0] = x as u8);
+        assert!(!blank(&frame));
     }
 
     #[test]

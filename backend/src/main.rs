@@ -50,6 +50,8 @@ fn main() -> ExitCode {
             attempt::exam_hidden,
             attempt::delivery::deliver,
             attempt::delivery::wait,
+            attempt::link::connection,
+            attempt::check_screenshots,
             attempt::displays::display_settings,
             #[cfg(windows)]
             attempt::displays::disable_display,
