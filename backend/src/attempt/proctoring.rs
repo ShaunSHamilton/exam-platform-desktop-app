@@ -258,7 +258,9 @@ pub(super) async fn capture(
             return Some(None);
         }
         let display = display(shown)?;
-        visible.lower();
+        if !visible.lower() {
+            return None;
+        }
         let frame = display.capture_image();
         drop(visible);
         jpeg(frame.ok()?, size).map(Some)

@@ -20,9 +20,13 @@ struct Inner<W> {
     state: Mutex<State>,
 }
 
-pub(super) trait Surface {
-    /// Queues the change and reports whether it worked. Changes must apply in call order.
-    fn protect(&self, on: bool, done: Option<mpsc::Sender<bool>>);
+type Task = Box<dyn FnOnce() + Send>;
+
+pub(super) trait Surface: Send + Sync + 'static {
+    /// Runs the task later on the thread that owns the window.
+    fn queue(&self, task: Task) -> bool;
+    /// Changes the window and reports whether that worked.
+    fn protect(&self, on: bool) -> bool;
     /// Blocks until the screen shows the last change.
     fn composited(&self);
 }
@@ -46,12 +50,29 @@ impl<W: Surface> Shield<W> {
     }
 
     pub fn protect(&self, on: bool) {
-        let mut state = lock(&self.0.state);
-        if state.protected != on {
-            state.protected = on;
-            if state.captures == 0 {
-                self.0.surface.protect(on, None);
+        lock(&self.0.state).protected = on;
+        self.sync(None);
+    }
+
+    /// Applies the state wanted when the window thread gets to it, so a late task cannot undo a
+    /// newer one. Sends whether captures can now see the window.
+    fn sync(&self, visible: Option<mpsc::Sender<bool>>) {
+        let inner = self.0.clone();
+        let queued = self.0.surface.queue(Box::new(move || {
+            let on = {
+                let state = lock(&inner.state);
+                state.protected && state.captures == 0
+            };
+            let applied = (0..TRIES).any(|_| inner.surface.protect(on));
+            if !applied {
+                tracing::error!(on, "could not change exam window protection");
             }
+            if let Some(visible) = visible {
+                let _ = visible.send(applied && !on);
+            }
+        }));
+        if !queued {
+            tracing::error!("could not reach the exam window");
         }
     }
 
@@ -78,27 +99,30 @@ impl<W: Surface> Clone for Lease<W> {
 }
 
 impl<W: Surface> Lease<W> {
-    /// Blocks until captures can see the window. Do not call on the main thread.
-    pub fn lower(&self) {
+    /// Blocks until captures can see the window, or returns `false` when they cannot. What is
+    /// behind a hidden window shows up in captures, so do not take one then.
+    /// Do not call on the main thread.
+    pub fn lower(&self) -> bool {
         let Inner { surface, state } = &*self.0.0;
-        let (sent, done) = mpsc::channel();
         {
             let mut stage = lock(&self.1);
             if *stage != Stage::Waiting {
-                return;
+                return false;
             }
             *stage = Stage::Lowered;
             let mut state = lock(state);
             state.captures += 1;
             if !state.protected {
-                return;
+                return true;
             }
-            surface.protect(false, Some(sent));
         }
-        if done.recv_timeout(ACK) != Ok(true) {
-            tracing::warn!("exam window may be missing from a screenshot");
+        let (sent, visible) = mpsc::channel();
+        self.0.sync(Some(sent));
+        let visible = visible.recv_timeout(ACK) == Ok(true);
+        if visible {
+            surface.composited();
         }
-        surface.composited();
+        visible
     }
 }
 
@@ -106,10 +130,13 @@ impl<W: Surface> Drop for Lease<W> {
     fn drop(&mut self) {
         let mut stage = lock(&self.1);
         if std::mem::replace(&mut *stage, Stage::Ended) == Stage::Lowered {
-            let mut state = lock(&self.0.0.state);
-            state.captures -= 1;
-            if state.captures == 0 && state.protected {
-                self.0.0.surface.protect(true, None);
+            let restore = {
+                let mut state = lock(&self.0.0.state);
+                state.captures -= 1;
+                state.captures == 0 && state.protected
+            };
+            if restore {
+                self.0.sync(None);
             }
         }
     }
@@ -117,28 +144,16 @@ impl<W: Surface> Drop for Lease<W> {
 
 pub(super) struct ExamWindow(pub tauri::WebviewWindow);
 
-fn apply(window: &tauri::WebviewWindow, on: bool) -> bool {
-    let applied = window.set_content_protected(on).is_ok();
-    #[cfg(windows)]
-    let applied = applied && affinity(window) == Some(on);
-    applied
-}
-
 impl Surface for ExamWindow {
-    fn protect(&self, on: bool, done: Option<mpsc::Sender<bool>>) {
-        let window = self.0.clone();
-        let queued = self.0.run_on_main_thread(move || {
-            let applied = (0..TRIES).any(|_| apply(&window, on));
-            if !applied {
-                tracing::error!(on, "could not change exam window protection");
-            }
-            if let Some(done) = done {
-                let _ = done.send(applied);
-            }
-        });
-        if queued.is_err() {
-            tracing::error!(on, "could not reach the exam window");
-        }
+    fn queue(&self, task: Task) -> bool {
+        self.0.run_on_main_thread(task).is_ok()
+    }
+
+    fn protect(&self, on: bool) -> bool {
+        let applied = self.0.set_content_protected(on).is_ok();
+        #[cfg(windows)]
+        let applied = applied && affinity(&self.0) == Some(on);
+        applied
     }
 
     fn composited(&self) {
@@ -165,52 +180,67 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct Recorder(Mutex<Vec<bool>>);
+    struct Window {
+        changes: Mutex<Vec<bool>>,
+        /// Holds tasks back while the window thread is busy.
+        busy: Mutex<Option<Vec<Task>>>,
+        broken: std::sync::atomic::AtomicBool,
+    }
 
-    impl Surface for Arc<Recorder> {
-        fn protect(&self, on: bool, done: Option<mpsc::Sender<bool>>) {
-            self.0.lock().unwrap().push(on);
-            if let Some(done) = done {
-                done.send(true).unwrap();
+    impl Surface for Arc<Window> {
+        fn queue(&self, task: Task) -> bool {
+            match &mut *lock(&self.busy) {
+                Some(tasks) => tasks.push(task),
+                None => task(),
             }
+            true
+        }
+        fn protect(&self, on: bool) -> bool {
+            let works = !self.broken.load(std::sync::atomic::Ordering::Relaxed);
+            if works {
+                lock(&self.changes).push(on);
+            }
+            works
         }
         fn composited(&self) {}
     }
 
-    fn shield() -> (Shield<Arc<Recorder>>, impl Fn() -> Vec<bool>) {
-        let recorder = Arc::new(Recorder::default());
-        let seen = recorder.clone();
-        (Shield::new(recorder), move || {
-            std::mem::take(&mut *seen.0.lock().unwrap())
-        })
+    impl Window {
+        fn changes(&self) -> Vec<bool> {
+            std::mem::take(&mut *lock(&self.changes))
+        }
+    }
+
+    fn shield() -> (Shield<Arc<Window>>, Arc<Window>) {
+        let window = Arc::new(Window::default());
+        (Shield::new(window.clone()), window)
     }
 
     #[test]
     fn overlapping_captures_restore_protection_once_after_the_last() {
-        let (shield, changes) = shield();
+        let (shield, window) = shield();
         shield.protect(true);
         let (first, second) = (shield.lease(), shield.lease());
-        first.lower();
-        second.lower();
-        assert_eq!(changes(), [true, false, false]);
+        assert!(first.lower() && second.lower());
+        assert_eq!(window.changes(), [true, false, false]);
         drop(first);
-        assert!(changes().is_empty());
+        assert!(window.changes().is_empty());
         drop(second);
-        assert_eq!(changes(), [true]);
+        assert_eq!(window.changes(), [true]);
     }
 
     #[test]
     fn a_capture_that_hangs_or_panics_does_not_keep_the_window_visible() {
-        let (shield, changes) = shield();
+        let (shield, window) = shield();
         shield.protect(true);
         let waiting = shield.lease();
         let hung = waiting.clone();
-        hung.lower();
+        assert!(hung.lower());
         drop(waiting);
-        assert_eq!(changes(), [true, false, true]);
-        hung.lower();
+        assert_eq!(window.changes(), [true, false, true]);
+        assert!(!hung.lower());
         drop(hung);
-        assert!(changes().is_empty());
+        assert!(window.changes().is_empty());
 
         let capture = shield.lease();
         let result = std::thread::spawn(move || {
@@ -219,36 +249,52 @@ mod tests {
         })
         .join();
         assert!(result.is_err());
-        assert_eq!(changes(), [false, true]);
+        assert_eq!(window.changes(), [false, true]);
+    }
+
+    #[test]
+    fn a_busy_window_thread_never_lowers_protection_after_the_capture() {
+        let (shield, window) = shield();
+        shield.protect(true);
+        *lock(&window.busy) = Some(Vec::new());
+        let capture = shield.lease();
+        assert!(!capture.lower());
+        drop(capture);
+        let tasks = lock(&window.busy).take().unwrap();
+        tasks.into_iter().for_each(|task| task());
+        assert_eq!(window.changes(), [true, true, true]);
+    }
+
+    #[test]
+    fn a_window_that_stays_hidden_is_not_captured() {
+        let (shield, window) = shield();
+        shield.protect(true);
+        window
+            .broken
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(!shield.lease().lower());
     }
 
     #[test]
     fn an_unprotected_exam_never_changes_the_window() {
-        let (shield, changes) = shield();
-        shield.protect(false);
-        shield.lease().lower();
-        assert!(changes().is_empty());
+        let (shield, window) = shield();
+        assert!(shield.lease().lower());
+        assert!(window.changes().is_empty());
     }
 
     #[test]
-    fn an_exam_that_ends_during_a_capture_stays_unprotected() {
-        let (shield, changes) = shield();
-        shield.protect(true);
+    fn protection_can_start_and_end_during_a_capture() {
+        let (shield, window) = shield();
         let capture = shield.lease();
-        capture.lower();
+        assert!(capture.lower());
+        shield.protect(true);
+        assert!(!window.changes().contains(&true));
+        drop(capture);
+        assert_eq!(window.changes(), [true]);
+        let capture = shield.lease();
+        assert!(capture.lower());
         shield.protect(false);
         drop(capture);
-        assert_eq!(changes(), [true, false]);
-    }
-
-    #[test]
-    fn protection_requested_during_a_capture_waits_for_it() {
-        let (shield, changes) = shield();
-        let capture = shield.lease();
-        capture.lower();
-        shield.protect(true);
-        assert!(changes().is_empty());
-        drop(capture);
-        assert_eq!(changes(), [true]);
+        assert!(!window.changes().contains(&true));
     }
 }

@@ -63,7 +63,14 @@ export function AttemptProvider({ children }: { children: ReactNode }) {
 
   const showsExam = view?.page === "exam";
   useEffect(() => {
-    if (view && !showsExam) void invoke("exam_hidden").catch(() => undefined);
+    if (!view || showsExam) return;
+    // The last question can stay on screen until the next frame has been painted.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        void invoke("exam_hidden").catch(() => undefined);
+      });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [view, showsExam]);
 
   async function run(action: Action, args?: InvokeArgs) {
