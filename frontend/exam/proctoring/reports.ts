@@ -12,7 +12,12 @@ type Trigger = ProctorSignal["kind"];
 function detects(config: Proctoring, trigger: Trigger) {
   switch (trigger) {
     case "FaceLost":
+    case "FaceReturned":
       return config.faceDetection === true;
+    case "MultipleFaces":
+      return config.multipleFaces === true;
+    case "VirtualCamera":
+      return config.virtualCamera !== undefined;
     case "RestrictedInput":
       return config.restrictedInput !== undefined;
     case "Displays":

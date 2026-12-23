@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
-import { FacePresence } from "../frontend/exam/proctoring/face";
+import { FaceWatch, PictureWatch, isVirtualCamera } from "../frontend/exam/proctoring/vision/watch";
+import { isLocal } from "../frontend/exam/proctoring/vision/offline";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
 import { SoftwareChanges } from "../frontend/exam/proctoring/software";
 import { DisplayChanges } from "../frontend/exam/proctoring/displays";
@@ -53,39 +54,102 @@ test("focus and navigation events and screenshot triggers are independent", asyn
   ]);
 });
 
-test("face loss requires a prior sighting and sustained absence; recovery rearms it", () => {
-  const presence = new FacePresence();
-  const { api, requests } = recorder();
-  const reports = new Reports(api, { faceDetection: true, screenshots }, () => {});
-  const samples = [
-    false,
-    false,
-    false,
-    true,
-    false,
-    true,
-    false,
-    false,
-    false,
-    false,
-    true,
-    false,
-    false,
-    false,
+/** One count for each half second. */
+function watchFaces(counts: number[]) {
+  const watch = new FaceWatch();
+  return counts.flatMap((faces, i) =>
+    watch.next(faces, i * 500).map((signal) => [i / 2, signal] as const),
+  );
+}
+const repeated = (faces: number, seconds: number) => Array<number>(seconds * 2).fill(faces);
+
+test("a face counts as lost after two seconds and as back after one", () => {
+  const counts = [
+    ...repeated(1, 2),
+    ...repeated(0, 1),
+    ...repeated(1, 1),
+    ...repeated(0, 4),
+    1, // A glimpse is not a return.
+    ...repeated(0, 1),
+    ...repeated(1, 3),
   ];
-  const losses: number[] = [];
-  samples.forEach((present, i) => {
-    if (presence.sample(present)) {
-      losses.push(i);
-      reports.signal("q", { kind: "FaceLost" });
-    }
-  });
-  expect(losses).toEqual([8, 13]);
-  expect(requests).toHaveLength(2);
-  expect(requests[0]).toMatchObject({
-    kind: "screenshot",
-    event: { kind: "FaceLost", questionId: "q" },
-  });
+  expect(watchFaces(counts)).toEqual([
+    [6, { kind: "FaceLost" }],
+    [10.5, { kind: "FaceReturned", absentMs: 5500 }],
+  ]);
+});
+
+test("a face that never shows up is reported too, but later", () => {
+  expect(watchFaces(repeated(0, 20))).toEqual([[10, { kind: "FaceLost" }]]);
+  const watch = new FaceWatch();
+  expect([watch.end(0), watch.end(500)]).toEqual([[{ kind: "FaceLost" }], []]);
+});
+
+test("more than one face is reported once until the candidate is alone again", () => {
+  const passing = [...repeated(1, 1), 2, 2, ...repeated(1, 2)];
+  expect(watchFaces(passing)).toEqual([]);
+  const visit = [2, 2, 1, 2, 3, ...repeated(2, 3), ...repeated(1, 2), ...repeated(2, 3)];
+  expect(watchFaces(visit)).toEqual([[1.5, { kind: "MultipleFaces", count: 2 }]]);
+  const twice = [...repeated(3, 3), ...repeated(1, 6), ...repeated(2, 3)];
+  expect(watchFaces(twice)).toEqual([
+    [1.5, { kind: "MultipleFaces", count: 3 }],
+    [10.5, { kind: "MultipleFaces", count: 2 }],
+  ]);
+});
+
+test("each camera signal needs its own setting", () => {
+  const { api, requests } = recorder();
+  const events = ["FaceLost", "FaceReturned", "MultipleFaces", "VirtualCamera"] as const;
+  const found: ProctorSignal[] = [
+    { kind: "FaceLost" },
+    { kind: "FaceReturned", absentMs: 1 },
+    { kind: "MultipleFaces", count: 2 },
+    { kind: "VirtualCamera", name: "OBS Virtual Camera", blocked: false },
+  ];
+  for (const setting of [
+    {},
+    { faceDetection: true },
+    { multipleFaces: true },
+    { virtualCamera: "Detect" as const },
+  ]) {
+    const reports = new Reports(api, { events: [...events], ...setting }, () => {});
+    found.forEach((signal) => reports.signal("q", signal));
+  }
+  expect(requests.map((request) => "event" in request && request.event.kind)).toEqual([...events]);
+});
+
+test("a covered and a frozen camera are told apart from a working one", () => {
+  const picture = (level: number) => ({ data: new Uint8ClampedArray(64 * 4).fill(level) });
+  const watch = new PictureWatch();
+  expect(watch.next(picture(3), 0)).toBe("dark");
+  expect(watch.next(picture(90), 500)).toBeUndefined();
+  expect(watch.next(picture(90), 10_000)).toBeUndefined();
+  expect(watch.next(picture(90), 10_500)).toBe("frozen");
+  expect(watch.next(picture(91), 11_000)).toBeUndefined();
+});
+
+test("virtual cameras are recognized by name, and phones and webcams are not", () => {
+  const virtual = ["OBS Virtual Camera", "ManyCam Virtual Webcam", "Dummy video device (0x0000)"];
+  const real = ["Integrated Camera (13d3:5463)", "HD Pro Webcam C920", "iPhone Camera", "DroidCam"];
+  expect(virtual.map(isVirtualCamera)).toEqual([true, true, true]);
+  expect(real.map(isVirtualCamera)).toEqual([false, false, false, false]);
+});
+
+test("the face model can only reach files of this app", () => {
+  const page = (address: string) => {
+    const { href, protocol, host } = new URL(address);
+    return { href, protocol, host };
+  };
+  const app = page("tauri://localhost/assets/worker.js");
+  expect(isLocal("/proctoring/face_landmarker.task", app)).toBe(true);
+  expect(isLocal("vision.wasm", page("http://tauri.localhost/assets/worker.js"))).toBe(true);
+  for (const address of [
+    "https://odml.pa.googleapis.com/v1/log",
+    "http://localhost/log",
+    "tauri://elsewhere/",
+  ]) {
+    expect(isLocal(address, app)).toBe(false);
+  }
 });
 
 test("submission waits for pending reports, even on failure, and suspends new ones", async () => {

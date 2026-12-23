@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useConnection } from "../connection";
 import type { Monitor, Proctoring, ProctorSignal, RestrictedInput } from "../model";
-import { Camera } from "./camera";
+import { Camera, CameraTest, cameraSettings } from "./camera";
 import { Displays } from "./displays";
 import { FocusWatch } from "./focus";
 import { watchInput } from "./input";
@@ -17,6 +17,9 @@ const labels: Record<ProctorSignal["kind"], string> = {
   QuestionNavigation: "question navigation",
   QuestionSubmission: "question submissions",
   FaceLost: "loss of face detection",
+  FaceReturned: "your face coming back into view",
+  MultipleFaces: "more than one face in view",
+  VirtualCamera: "the name of a virtual camera",
   WindowState: "minimizing or restoring the exam window",
   RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
   Interval: "a timer",
@@ -45,8 +48,7 @@ export function jitter(ms: number, random = Math.random()) {
 export function monitored(config: Proctoring) {
   return Boolean(
     config.events?.length ||
-    config.webcam === true ||
-    config.faceDetection === true ||
+    cameraSettings(config) ||
     config.monitors ||
     config.restrictedInput ||
     config.contentProtection === true ||
@@ -59,6 +61,7 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
   if (!monitored(config)) return null;
   const screenshots = triggers.some((trigger) => takesScreenshot(config, trigger));
   const events = triggers.filter((trigger) => sendsEvent(config, trigger));
+  const camera = cameraSettings(config);
   return (
     <section className="proctor-notice">
       <h1>Exam monitoring</h1>
@@ -89,9 +92,22 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
           </li>
         )}
         {config.webcam === true && <li>You’ll see a live camera preview.</li>}
-        {config.faceDetection === true && (
+        {camera?.faces && (
           <li>
             Your camera checks for a face on this device, not your identity. No video is uploaded.
+            {config.multipleFaces === true && " The app also notices when more people are in view."}
+          </li>
+        )}
+        {camera?.virtual && (
+          <li>
+            {camera.virtual === "Block"
+              ? "Use a real camera. Virtual cameras do not work in this exam."
+              : "The app checks whether your camera is a virtual one."}
+          </li>
+        )}
+        {camera && (
+          <li>
+            <CameraTest settings={camera} />
           </li>
         )}
         {config.monitors && <li>The app checks how many displays are connected.</li>}
@@ -159,6 +175,7 @@ export function ProctoringControls({
   questionId: string;
 }) {
   const { config } = reports;
+  const camera = cameraSettings(config);
   const [windowError, setWindowError] = useState(false);
   const onStatus = useEffectEvent((component: Monitor, working: boolean) =>
     reports.status(questionId, component, working),
@@ -312,11 +329,10 @@ export function ProctoringControls({
           />
         )}
       </div>
-      {(config.webcam === true || config.faceDetection === true) && (
+      {camera && (
         <Camera
-          preview={config.webcam === true}
-          detect={config.faceDetection === true}
-          onLost={() => reports.signal(questionId, { kind: "FaceLost" })}
+          settings={camera}
+          onSignal={(signal) => reports.signal(questionId, signal)}
           onStatus={status}
         />
       )}

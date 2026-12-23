@@ -1,77 +1,123 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { FacePresence, watchFace } from "./face";
+import type { Monitor, Proctoring, ProctorSignal } from "../model";
+import { watchFaces, type Sample } from "./face";
+import { FaceWatch, isVirtualCamera } from "./vision/watch";
+import { nativeWait } from "./wait";
+
+export type CameraSettings = {
+  preview: boolean;
+  faces: boolean;
+  virtual?: Proctoring["virtualCamera"];
+};
+
+export function cameraSettings(config: Proctoring): CameraSettings | undefined {
+  const faces = config.faceDetection === true || config.multipleFaces === true;
+  if (config.webcam !== true && !faces) return;
+  return { preview: config.webcam === true, faces, virtual: config.virtualCamera };
+}
+
+const open = (deviceId?: string) =>
+  navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 640 }, deviceId: deviceId ? { exact: deviceId } : undefined },
+    audio: false,
+  });
+const close = (stream?: MediaStream) => stream?.getTracks().forEach((track) => track.stop());
+
+/** Opens the default camera, or the first real one if that is only software. */
+async function openCamera(virtual: CameraSettings["virtual"], onVirtual: (name: string) => void) {
+  const stream = await open();
+  const name = stream.getVideoTracks()[0]!.label;
+  if (!virtual || !isVirtualCamera(name)) return stream;
+  onVirtual(name);
+  if (virtual === "Detect") return stream;
+  close(stream);
+  // Names are only readable once access was given, so this cannot come first.
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const real = devices.find(({ kind, label }) => kind === "videoinput" && !isVirtualCamera(label));
+  if (!real) throw new Error("Virtual cameras are not allowed. Connect another camera.");
+  return open(real.deviceId);
+}
+
+function describe({ faces, problem }: Sample) {
+  if (problem === "frozen") return "The camera picture does not change. Check your camera.";
+  if (problem === "dark") return "The camera picture is dark. Uncover it or add light.";
+  if (faces === 0) return "No face detected";
+  return faces === 1 ? "Face detected" : "More than one face detected";
+}
 
 export function Camera({
-  preview,
-  detect,
-  onLost,
+  settings: { preview, faces, virtual },
+  onSignal,
   onStatus,
 }: {
-  preview: boolean;
-  detect: boolean;
-  onLost: () => void;
-  onStatus: (component: "Camera" | "FaceDetection", working: boolean) => void;
+  settings: CameraSettings;
+  onSignal?: (signal: ProctorSignal) => void;
+  onStatus?: (component: Monitor, working: boolean) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("Starting camera…");
-  const lost = useEffectEvent(onLost);
-  const report = useEffectEvent(onStatus);
+  const signals = useEffectEvent((found: ProctorSignal[]) =>
+    found.forEach((signal) => onSignal?.(signal)),
+  );
+  const report = useEffectEvent((component: Monitor, working: boolean) =>
+    onStatus?.(component, working),
+  );
 
   useEffect(() => {
     const player = video.current!;
     const controller = new AbortController();
     const { signal } = controller;
-    const presence = new FacePresence();
+    const watch = new FaceWatch();
     let stream: MediaStream | undefined;
     function stop() {
       controller.abort();
-      stream?.getTracks().forEach((track) => track.stop());
+      close(stream);
       player.srcObject = null;
     }
-    function fail(message: string, component: "Camera" | "FaceDetection" = "Camera") {
+    function fail(message: string, component: Monitor = "Camera") {
       if (signal.aborted) return;
       stop();
       setError(message);
       report(component, false);
+      if (faces) signals(watch.end(performance.now()));
     }
     async function start() {
       setError("");
       setStatus("Starting camera…");
-      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      if (signal.aborted) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
+      stream = await openCamera(virtual, (name) => {
+        if (!signal.aborted)
+          signals([{ kind: "VirtualCamera", name, blocked: virtual === "Block" }]);
+      });
+      if (signal.aborted) return close(stream);
       const track = stream.getVideoTracks()[0]!;
-      track.addEventListener(
-        "ended",
-        () => {
-          if (presence.lost()) lost();
-          fail("Camera disconnected.");
-        },
-        { signal },
-      );
+      track.addEventListener("ended", () => fail("Camera disconnected."), { signal });
       player.srcObject = stream;
       await player.play();
       if (signal.aborted) return;
-      setStatus(detect ? "Checking face…" : "Camera on");
+      setStatus(faces ? "Checking face…" : "Camera on");
       report("Camera", true);
-      if (detect) {
-        await watchFace(player, signal, (found) => {
-          report("FaceDetection", true);
-          const present = found && !track.muted;
-          setStatus(present ? "Face detected" : "No face detected");
-          if (presence.sample(present)) lost();
-        }).catch(() => fail("Face check unavailable.", "FaceDetection"));
-      }
+      if (!faces) return;
+      await watchFaces(player, signal, nativeWait, (sample) => {
+        const { full, problem } = sample;
+        const visible = track.muted ? 0 : sample.faces;
+        report("FaceDetection", true);
+        report("FaceModel", full);
+        report("Camera", problem === undefined);
+        setStatus(describe({ ...sample, faces: visible }));
+        signals(watch.next(visible, performance.now()));
+      }).catch(() => fail("Face check unavailable.", "FaceDetection"));
     }
     queueMicrotask(() => {
-      if (!signal.aborted) void start().catch(() => fail("Check camera access."));
+      if (signal.aborted) return;
+      void start().catch((cause: unknown) => {
+        const refused = cause instanceof DOMException || !(cause instanceof Error);
+        fail(refused ? "Check camera access." : cause.message);
+      });
     });
     return stop;
-  }, [detect, retry]);
+  }, [faces, virtual, retry]);
 
   return (
     <div className="camera">
@@ -90,5 +136,16 @@ export function Camera({
         <span role="status">{status}</span>
       )}
     </div>
+  );
+}
+
+/** Lets candidates fix their camera before the timer starts. */
+export function CameraTest({ settings }: { settings: CameraSettings }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <details onToggle={({ currentTarget }) => setShown(currentTarget.open)}>
+      <summary>Test your camera</summary>
+      {shown && <Camera settings={{ ...settings, preview: true }} />}
+    </details>
   );
 }
