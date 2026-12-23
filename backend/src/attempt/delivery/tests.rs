@@ -207,6 +207,22 @@ fn the_switched_app_is_named_natively_and_never_by_the_page() {
 }
 
 #[test]
+fn displays_are_reported_and_covered_only_when_the_exam_asks() {
+    let event = json!({"kind":"Displays", "at":1, "questionId":"q", "count":2, "mirrored":true});
+    let event: Event = serde_json::from_value(event).unwrap();
+    for (monitors, reports, covers) in [
+        (json!(null), false, false),
+        (json!("Detect"), true, false),
+        (json!("Block"), true, true),
+    ] {
+        let paper = json!({"proctoring": {"events": ["Displays"], "monitors": monitors}});
+        let policy = Policy::from_paper(&paper).unwrap();
+        assert_eq!(policy.reports(&event), reports);
+        assert_eq!(policy.cover_displays(), covers);
+    }
+}
+
+#[test]
 fn outage_and_status_reports_survive_the_body_and_the_query() {
     let desktop = Desktop::new().unwrap();
     let triggers = json!(["ConnectionLost", "Suspended", "MonitoringStatus"]);

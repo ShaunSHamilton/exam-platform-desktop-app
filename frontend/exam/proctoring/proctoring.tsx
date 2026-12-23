@@ -22,6 +22,7 @@ const labels: Record<ProctorSignal["kind"], string> = {
   ConnectionLost: "lost connections",
   Suspended: "the computer sleeping or pausing the app",
   MonitoringStatus: "monitoring features that stop or start working",
+  Displays: "several or mirrored displays, and changes to them",
 };
 const triggers = Object.keys(labels) as ProctorSignal["kind"][];
 
@@ -65,12 +66,15 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
         )}
         {screenshots && (
           <li>
-            The exam service receives screenshots of your entire primary display on{" "}
-            {moments(config)}.{" "}
+            The exam service receives screenshots of{" "}
+            {config.screenshots?.allDisplays ? "all your displays" : "your entire primary display"}{" "}
+            on {moments(config)}.{" "}
             {takesScreenshot(config, "WindowFocus") && (
               <>
-                If you switch to another window, the screenshot shows the entire display that window
-                is on
+                If you switch to another window, the screenshot shows{" "}
+                {config.screenshots?.allDisplays
+                  ? "that window too"
+                  : "the entire display that window is on"}
                 {config.screenshots?.awaySeconds
                   ? ` and repeats every ${config.screenshots.awaySeconds} seconds until you return`
                   : ""}
@@ -88,6 +92,12 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
           </li>
         )}
         {config.monitors && <li>The app checks how many displays are connected.</li>}
+        {config.monitors === "Block" && (
+          <li>
+            Displays other than the one with the exam are covered until the exam ends. Disconnect
+            them if you can.
+          </li>
+        )}
         {config.focusedApp === true && watches(config, "WindowFocus") && (
           <li>If you switch to another app, the exam service receives its name.</li>
         )}
@@ -285,6 +295,9 @@ export function ProctoringControls({
         {config.monitors && (
           <Displays
             allowDisable={config.monitors === "AllowDisable"}
+            onChange={(count, mirrored) =>
+              reports.signal(questionId, { kind: "Displays", count, mirrored })
+            }
             onStatus={(working) => status("Displays", working)}
           />
         )}

@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 
 use crate::update::Updates;
 
+pub mod covers;
 pub mod delivery;
 pub mod displays;
 mod foreground;
@@ -75,6 +76,7 @@ struct Attempt {
     view: View,
     expiry: Option<tauri::async_runtime::JoinHandle<()>>,
     proctoring: proctoring::Policy,
+    covering: Option<covers::Covering>,
     #[cfg(windows)]
     disabled: Option<displays::Disabled>,
 }
@@ -92,6 +94,7 @@ impl Attempt {
             view,
             expiry: Some(expiry),
             proctoring: proctoring::Policy::default(),
+            covering: None,
             #[cfg(windows)]
             disabled: None,
         }
@@ -311,15 +314,16 @@ pub fn protection_works(app: AppHandle) -> bool {
 /// the timer starts.
 #[tauri::command]
 pub async fn check_screenshots(app: AppHandle, desktop: State<'_, Desktop>) -> Result<bool, ()> {
-    let token = {
+    let (policy, token) = {
         let attempt = desktop.attempt.lock().await;
-        if !matches!(attempt.view, View::Ready { .. }) {
+        let View::Ready { proctoring } = &attempt.view else {
             return Err(());
-        }
-        attempt.token.clone().ok_or(())?
+        };
+        (proctoring.clone(), attempt.token.clone().ok_or(())?)
     };
     // Starting the exam replaces the token, which cancels a test that is still waiting.
-    Ok(proctoring::works(&app.state::<ExamShield>(), Some((&desktop, &token))).await)
+    let attempt = Some((&*desktop, token.as_str()));
+    Ok(proctoring::works(&policy, &app.state::<ExamShield>(), attempt).await)
 }
 
 /// Protection outlives the attempt until the page has removed the questions.
@@ -352,7 +356,7 @@ pub async fn start(
     }
     updates.require(&app).await?;
     if proctoring.requires_screenshots()
-        && !proctoring::works(&app.state::<ExamShield>(), None).await
+        && !proctoring::works(&proctoring, &app.state::<ExamShield>(), None).await
     {
         return Err(NO_SCREENSHOTS);
     }
@@ -367,6 +371,9 @@ pub async fn start(
     if proctoring.content_protection {
         app.state::<ExamShield>().protect(true);
     }
+    let covering = proctoring
+        .cover_displays()
+        .then(|| covers::Covering::start(&app, deadline));
     *attempt = Attempt::new(
         &app,
         credentials,
@@ -375,6 +382,7 @@ pub async fn start(
             disclosed: proctoring,
         },
     );
+    attempt.covering = covering;
     Ok(())
 }
 

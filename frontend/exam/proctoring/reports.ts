@@ -15,6 +15,8 @@ function detects(config: Proctoring, trigger: Trigger) {
       return config.faceDetection === true;
     case "RestrictedInput":
       return config.restrictedInput !== undefined;
+    case "Displays":
+      return config.monitors !== undefined;
     case "Interval":
       return config.screenshots?.intervalSeconds !== undefined;
     default:

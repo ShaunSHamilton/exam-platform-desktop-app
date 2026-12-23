@@ -3,6 +3,7 @@ import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
+import { DisplayChanges } from "../frontend/exam/proctoring/displays";
 import { watchSuspend } from "../frontend/exam/proctoring/wait";
 import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
 import { jitter } from "../frontend/exam/proctoring/proctoring";
@@ -335,6 +336,21 @@ test("a monitoring feature is reported when it stops and starts, not every time"
   ]);
   reports.status("a", "Camera", true);
   expect(sent).toHaveLength(2);
+});
+
+test("displays are news when there are several, one is mirrored, or that changes", () => {
+  const changes = new DisplayChanges();
+  const one = { count: 1, mirrored: false };
+  const two = { count: 2, mirrored: false };
+  const checks = [one, two, two, { count: 2, mirrored: true }, one, one];
+  expect(checks.map((check) => changes.changed(check))).toEqual([
+    false,
+    true,
+    false,
+    true,
+    true,
+    false,
+  ]);
 });
 
 test("a computer that slept is reported once with the missed time", async () => {
