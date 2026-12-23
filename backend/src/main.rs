@@ -54,6 +54,7 @@ fn main() -> ExitCode {
             attempt::check_screenshots,
             attempt::protection_works,
             attempt::displays::check_displays,
+            attempt::software::check_software,
             attempt::displays::display_settings,
             #[cfg(windows)]
             attempt::displays::disable_display,

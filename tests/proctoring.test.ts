@@ -3,6 +3,7 @@ import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
+import { SoftwareChanges } from "../frontend/exam/proctoring/software";
 import { DisplayChanges } from "../frontend/exam/proctoring/displays";
 import { watchSuspend } from "../frontend/exam/proctoring/wait";
 import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
@@ -351,6 +352,36 @@ test("displays are news when there are several, one is mirrored, or that changes
     true,
     false,
   ]);
+});
+
+test("software is reported when it starts and once it has been gone for two checks", () => {
+  const changes = new SoftwareChanges();
+  const zoom = { category: "Meeting", app: "Zoom" } as const;
+  const obs = { category: "Recording", app: "OBS Studio" } as const;
+  const checks = [[zoom], [zoom, obs], [obs], [zoom, obs], [], [], []];
+  expect(checks.map((found) => changes.next({ found: [...found], missing: [] }))).toEqual([
+    [{ ...zoom, running: true }],
+    [{ ...obs, running: true }],
+    [],
+    [],
+    [],
+    [
+      { ...zoom, running: false },
+      { ...obs, running: false },
+    ],
+    [],
+  ]);
+});
+
+test("a check that could not look everywhere does not say software stopped", () => {
+  const changes = new SoftwareChanges();
+  const zoom = { category: "Meeting", app: "Zoom" } as const;
+  const obs = { category: "Recording", app: "OBS Studio" } as const;
+  changes.next({ found: [zoom, obs], missing: [] });
+  const partial = { found: [], missing: ["Meeting" as const] };
+  expect([1, 2, 3].flatMap(() => changes.next(partial))).toEqual([{ ...obs, running: false }]);
+  const full = { found: [], missing: [] };
+  expect([1, 2].map(() => changes.next(full).length)).toEqual([0, 1]);
 });
 
 test("a computer that slept is reported once with the missed time", async () => {

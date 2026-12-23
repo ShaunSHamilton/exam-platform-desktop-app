@@ -6,13 +6,14 @@ use image::{
     imageops::{replace, thumbnail},
 };
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::{
     Desktop, ExamShield,
     foreground::{self, Foreground},
+    software,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -28,6 +29,7 @@ pub(super) enum Trigger {
     Suspended,
     MonitoringStatus,
     Displays,
+    Software,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -38,6 +40,7 @@ enum Component {
     Displays,
     Camera,
     FaceDetection,
+    Software,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,6 +90,11 @@ enum Details {
         count: u32,
         mirrored: bool,
     },
+    Software {
+        category: software::Category,
+        app: String,
+        running: bool,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,6 +134,7 @@ impl Event {
             Details::Suspended { .. } => Trigger::Suspended,
             Details::MonitoringStatus { .. } => Trigger::MonitoringStatus,
             Details::Displays { .. } => Trigger::Displays,
+            Details::Software { .. } => Trigger::Software,
         }
     }
 }
@@ -182,6 +191,8 @@ pub struct Policy {
     pub(super) focused_app: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) content_protection: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) software: Option<software::Policy>,
 }
 
 impl Policy {
@@ -194,9 +205,20 @@ impl Policy {
         let Some(config) = paper.get("proctoring") else {
             return Ok(Self::default());
         };
-        let policy: Self =
-            serde_json::from_value(config.clone()).map_err(|_| StatusCode::BAD_GATEWAY)?;
-        if let Some(shots) = &policy.screenshots
+        Self::checked(config).map_err(|_| StatusCode::BAD_GATEWAY)
+    }
+
+    /// Reads a policy and refuses values that this app cannot use.
+    pub fn checked<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let policy = Self::deserialize(source)?;
+        policy
+            .valid()
+            .then_some(policy)
+            .ok_or_else(|| serde::de::Error::custom("unusable proctoring settings"))
+    }
+
+    fn valid(&self) -> bool {
+        if let Some(shots) = &self.screenshots
             && (!(1..=3840).contains(&shots.size.max_width)
                 || !(1..=3840).contains(&shots.size.max_height)
                 || shots
@@ -206,9 +228,9 @@ impl Policy {
                     .away_seconds
                     .is_some_and(|seconds| !(5..=600).contains(&seconds)))
         {
-            return Err(StatusCode::BAD_GATEWAY);
+            return false;
         }
-        Ok(policy)
+        self.software.as_ref().is_none_or(software::Policy::valid)
     }
 
     pub(super) fn cover_displays(&self) -> bool {
@@ -226,6 +248,7 @@ impl Policy {
             Trigger::FaceLost => self.face_detection,
             Trigger::RestrictedInput => self.restricted_input.is_some(),
             Trigger::Displays => self.monitors.is_some(),
+            Trigger::Software => self.software.is_some(),
             Trigger::Interval => self
                 .screenshots
                 .as_ref()

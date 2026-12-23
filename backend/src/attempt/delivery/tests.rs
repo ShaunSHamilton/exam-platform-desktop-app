@@ -223,6 +223,40 @@ fn displays_are_reported_and_covered_only_when_the_exam_asks() {
 }
 
 #[test]
+fn software_is_reported_only_with_its_setting() {
+    let desktop = Desktop::new().unwrap();
+    let event = json!({
+        "kind":"Software", "at":1, "questionId":"q",
+        "category":"Recording", "app":"OBS Studio", "running":true
+    });
+    let policy = |software: Value| {
+        let triggers = json!(["Software"]);
+        Policy::from_paper(&json!({"proctoring": {
+            "events": triggers, "software": software,
+            "screenshots": {"triggers":triggers, "maxWidth":640, "maxHeight":360}
+        }}))
+    };
+    let parsed: Event = serde_json::from_value(event.clone()).unwrap();
+    assert!(!policy(json!(null)).unwrap().reports(&parsed));
+    let on = policy(json!({"watch": ["Recording"], "apps": ["notes"]})).unwrap();
+    assert!(on.reports(&parsed));
+    let operation = serde_json::from_value(json!({"kind":"screenshot","event":event})).unwrap();
+    let (request, _) = desktop
+        .delivery_request(operation, "test-token", &on)
+        .unwrap();
+    let request = request.build().unwrap();
+    let query = request.url().query().unwrap();
+    assert!(query.ends_with("category=Recording&app=OBS+Studio&running=true"));
+    for apps in [
+        json!([" "]),
+        json!(["a".repeat(101)]),
+        json!(vec!["a"; 101]),
+    ] {
+        assert!(policy(json!({"watch": [], "apps": apps})).is_err());
+    }
+}
+
+#[test]
 fn outage_and_status_reports_survive_the_body_and_the_query() {
     let desktop = Desktop::new().unwrap();
     let triggers = json!(["ConnectionLost", "Suspended", "MonitoringStatus"]);

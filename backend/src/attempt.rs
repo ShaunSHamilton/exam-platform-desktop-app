@@ -18,6 +18,7 @@ mod foreground;
 pub mod link;
 mod proctoring;
 mod shield;
+pub mod software;
 
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
@@ -27,6 +28,10 @@ const REDEEMED: &str = "Launch code expired or already used. Reconnect from the 
 const IN_PROGRESS: &str = "An exam is already in progress.";
 const NO_SCREENSHOTS: &str =
     "This exam needs screenshots, and they do not work on this computer. Fix this, then try again.";
+const CLOSE_APPS: &str =
+    "This exam cannot start with what was found below. Fix this, then try again.";
+const NO_SOFTWARE_CHECK: &str =
+    "This exam needs to check what is running, and that does not work on this computer.";
 const SUBMISSION_GRACE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Deserialize)]
@@ -40,6 +45,7 @@ struct Credentials {
 struct Connection {
     #[serde(flatten)]
     credentials: Credentials,
+    #[serde(deserialize_with = "proctoring::Policy::checked")]
     proctoring: proctoring::Policy,
 }
 
@@ -355,6 +361,17 @@ pub async fn start(
         return Err("Exam monitoring has changed. Review the settings before starting.");
     }
     updates.require(&app).await?;
+    if let Some(software) = proctoring
+        .software
+        .clone()
+        .filter(|software| software.must_close)
+    {
+        match software::running(software).await {
+            Ok(scan) if scan.found.is_empty() => {}
+            Ok(_) => return Err(CLOSE_APPS),
+            Err(()) => return Err(NO_SOFTWARE_CHECK),
+        }
+    }
     if proctoring.requires_screenshots()
         && !proctoring::works(&proctoring, &app.state::<ExamShield>(), None).await
     {
@@ -424,7 +441,9 @@ mod tests {
         assert!(serde_json::from_value::<Connection>(credentials.clone()).is_err());
         let mut unmonitored = credentials;
         unmonitored["proctoring"] = serde_json::json!({});
-        assert!(serde_json::from_value::<Connection>(unmonitored).is_ok());
+        assert!(serde_json::from_value::<Connection>(unmonitored.clone()).is_ok());
+        unmonitored["proctoring"]["software"] = serde_json::json!({"watch": [], "apps": [""]});
+        assert!(serde_json::from_value::<Connection>(unmonitored).is_err());
     }
 
     #[test]
