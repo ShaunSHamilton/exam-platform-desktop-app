@@ -29,7 +29,7 @@ test("talking is reported once it lasts, and again when it stayed quiet for long
     ]),
   ).toEqual([
     { kind: "Noise", voice: true },
-    { kind: "NoiseEnded", voice: true, durationMs: 49 * batch },
+    { kind: "NoiseEnded", voice: true, durationMs: 49 * batch + talk.voiceMs },
   ]);
 });
 
@@ -64,7 +64,7 @@ test("loud sounds are reported only when asked for, and against the usual level"
     ),
   ).toEqual([
     { kind: "Noise", voice: false },
-    { kind: "NoiseEnded", voice: false, durationMs: 4 * batch },
+    { kind: "NoiseEnded", voice: false, durationMs: 5 * batch },
   ]);
   const fan: Heard = { voiceMs: 0, level: -30, silent: false };
   expect(listen([[fan, 200]], true)).toEqual([]);
@@ -135,6 +135,17 @@ test("the usual noise of a room is not loud after the microphone was muted", () 
       [
         [fan, 40],
         [muted, 400],
+        [fan, 40],
+      ],
+      true,
+    ),
+  ).toEqual([]);
+  // Muted for most of a batch, but not all of it.
+  const partly = { ...muted, silent: false };
+  expect(
+    listen(
+      [
+        [partly, 1],
         [fan, 40],
       ],
       true,

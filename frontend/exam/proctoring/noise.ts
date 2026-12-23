@@ -10,6 +10,8 @@ const voiceNeedMs = 1_000;
 const loudNeedMs = 750;
 const loudStep = 20;
 const loudLeast = -50;
+/** Even the quietest real sound is louder. Less means that the microphone was muted. */
+const mutedLevel = -90;
 /** Rooms change slowly, sounds do not. */
 const floorRise = 0.5;
 
@@ -41,7 +43,8 @@ class Stretch {
     this.recent = this.recent.filter(({ at }) => now - at < windowMs);
     if (this.since === undefined) {
       if (this.recentMs < this.needMs) return [];
-      this.since = this.recent[0]!.at;
+      const [first] = this.recent;
+      this.since = first!.at - first!.ms;
       return [{ kind: "Noise", voice: this.voice }];
     }
     return now - this.last < quietMs ? [] : this.end();
@@ -65,11 +68,11 @@ export class NoiseWatch {
 
   constructor(private readonly sounds: boolean) {}
 
-  next({ voiceMs, level, silent }: Heard, ms: number, now: number): NoiseSignal[] {
+  next({ voiceMs, level }: Heard, ms: number, now: number): NoiseSignal[] {
     const signals = this.voice.add(voiceMs, now);
     if (!this.sounds) return signals;
     // A muted microphone says nothing about how loud the room is.
-    if (silent) return [...signals, ...this.loud.add(0, now)];
+    if (level < mutedLevel) return [...signals, ...this.loud.add(0, now)];
     const loud = level > Math.max((this.floor ?? level) + loudStep, loudLeast);
     this.floor = Math.min(level, (this.floor ?? level) + (floorRise * ms) / 1_000);
     // Talking is loud too, and is already reported.
