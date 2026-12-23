@@ -185,8 +185,8 @@ test("restricted input is reported once a second and only prevented in block mod
     };
     expect(fire("paste")).toBe(block);
     expect(fire("contextmenu")).toBe(block);
-    expect(fire("keydown", { key: "p", ctrlKey: true })).toBe(block);
-    expect(fire("keydown", { key: "p", ctrlKey: true, repeat: true })).toBe(block);
+    expect(fire("keydown", { key: "p", ctrlKey: true, metaKey: true })).toBe(block);
+    expect(fire("keydown", { key: "p", ctrlKey: true, metaKey: true, repeat: true })).toBe(block);
     expect(fire("beforeinput", { inputType: "insertFromDrop" })).toBe(block);
     expect(fire("beforeinput", { inputType: "insertText" })).toBe(false);
     expect(fire("keydown", { key: "p" })).toBe(false);
@@ -202,10 +202,23 @@ test("restricted input is reported once a second and only prevented in block mod
   }
 });
 
-test("print shortcuts cover Windows, Linux and macOS", () => {
-  expect(restrictedKey({ key: "P", ctrlKey: false, metaKey: true })).toBe("Print");
-  expect(restrictedKey({ key: "p", ctrlKey: true, metaKey: false })).toBe("Print");
-  expect(restrictedKey({ key: "a", ctrlKey: true, metaKey: false })).toBeUndefined();
+test("print shortcuts follow the platform", () => {
+  const control = { key: "p", ctrlKey: true, metaKey: false };
+  const command = { key: "P", ctrlKey: false, metaKey: true };
+  expect(restrictedKey(control, false)).toBe("Print");
+  expect(restrictedKey(command, false)).toBeUndefined();
+  expect(restrictedKey(command, true)).toBe("Print");
+  expect(restrictedKey(control, true)).toBeUndefined();
+  expect(restrictedKey({ ...control, key: "a" }, false)).toBeUndefined();
+});
+
+test("input that cannot be cancelled is not reported as blocked", () => {
+  const target = new EventTarget() as Document;
+  const seen: unknown[] = [];
+  const stop = watchInput(target, true, (input, blocked) => seen.push([input, blocked]));
+  target.dispatchEvent(new Event("paste", { cancelable: false }));
+  stop();
+  expect(seen).toEqual([["Paste", false]]);
 });
 
 test("timed screenshots vary around the configured interval", () => {

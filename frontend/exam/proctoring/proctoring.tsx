@@ -11,22 +11,20 @@ const labels: Record<ProctorSignal["kind"], string> = {
   QuestionNavigation: "question navigation",
   QuestionSubmission: "question submissions",
   FaceLost: "loss of face detection",
-  WindowState: "exam window minimizing",
-  RestrictedInput: "clipboard, print or right-click use",
+  WindowState: "minimizing or restoring the exam window",
+  RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
   Interval: "a timer",
 };
 const triggers = Object.keys(labels) as ProctorSignal["kind"][];
-const list = new Intl.ListFormat("en");
 
 function moments(config: Proctoring) {
   const seconds = config.screenshots?.intervalSeconds;
-  return list.format(
-    triggers
-      .filter((trigger) => takesScreenshot(config, trigger))
-      .map((trigger) =>
-        trigger === "Interval" ? `a timer, about every ${seconds} seconds` : labels[trigger],
-      ),
-  );
+  return triggers
+    .filter((trigger) => takesScreenshot(config, trigger))
+    .map((trigger) =>
+      trigger === "Interval" ? `a timer, about every ${seconds} seconds` : labels[trigger],
+    )
+    .join("; ");
 }
 
 export function jitter(ms: number, random = Math.random()) {
@@ -54,7 +52,7 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
       <p>The timer and monitoring begin when you start the exam.</p>
       <ul>
         {events.length > 0 && (
-          <li>The exam service receives {list.format(events.map((kind) => labels[kind]))}.</li>
+          <li>The exam service receives {events.map((kind) => labels[kind]).join("; ")}.</li>
         )}
         {screenshots && (
           <li>
@@ -71,7 +69,10 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
         )}
         {config.monitors && <li>The app checks how many displays are connected.</li>}
         {config.restrictedInput === "Block" && (
-          <li>Copy, cut, paste, print and the context menu are turned off during the exam.</li>
+          <li>
+            Copy, cut, paste, text drop, print and the right-click menu are turned off during the
+            exam.
+          </li>
         )}
       </ul>
     </section>
@@ -125,13 +126,14 @@ export function ProctoringControls({
       previous = minimized;
       onState(minimized);
     };
-    const listener = appWindow
-      .onResized(() => void check().catch(() => {}))
-      .catch(() => {
-        if (!stopped) setWindowError(true);
-      });
+    const fail = () => {
+      if (!stopped) setWindowError(true);
+    };
+    const listener = appWindow.onResized(() => void check().catch(fail)).catch(fail);
+    const timer = window.setInterval(() => void check().catch(fail), 1000);
     return () => {
       stopped = true;
+      clearInterval(timer);
       void listener.then((off) => off?.());
     };
   }, [watchState]);

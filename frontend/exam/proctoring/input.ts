@@ -4,9 +4,12 @@ const cooldownMs = 1000;
 
 type Keys = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey">;
 
-export function restrictedKey({ key, ctrlKey, metaKey }: Keys): RestrictedInput | undefined {
+export function restrictedKey(
+  { key, ctrlKey, metaKey }: Keys,
+  mac = /Mac/.test(navigator.platform),
+): RestrictedInput | undefined {
   if (key === "PrintScreen") return "PrintScreen";
-  if ((ctrlKey || metaKey) && key.toLowerCase() === "p") return "Print";
+  if ((mac ? metaKey : ctrlKey) && key.toLowerCase() === "p") return "Print";
 }
 
 export function watchInput(
@@ -18,12 +21,11 @@ export function watchInput(
   const options = { capture: true, signal: controller.signal };
   const last = new Map<RestrictedInput, number>();
   const report = (event: Event, input: RestrictedInput) => {
-    const blocked = block && input !== "PrintScreen";
-    if (blocked) event.preventDefault();
+    if (block && input !== "PrintScreen") event.preventDefault();
     const now = performance.now();
     if (now - (last.get(input) ?? -Infinity) < cooldownMs) return;
     last.set(input, now);
-    onInput(input, blocked);
+    onInput(input, event.defaultPrevented);
   };
   for (const [type, input] of [
     ["copy", "Copy"],
