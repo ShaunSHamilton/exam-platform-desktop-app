@@ -90,6 +90,22 @@ test("loud sounds are reported only when asked for, and against the usual level"
   ).toEqual([{ kind: "Noise", voice: true }]);
 });
 
+test("a loud sound right after talking is reported too", () => {
+  expect(
+    listen(
+      [
+        [quiet, 20],
+        [talk, 20],
+        [bang, 20],
+      ],
+      true,
+    ),
+  ).toEqual([
+    { kind: "Noise", voice: true },
+    { kind: "Noise", voice: false },
+  ]);
+});
+
 test("a pause ends what was heard and starts over", () => {
   const watch = new NoiseWatch(true);
   for (let i = 1; i < 10; i++) watch.next(talk, batch, i * batch);

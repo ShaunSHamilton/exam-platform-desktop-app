@@ -7,7 +7,10 @@ let slow = false;
 void mock.module("../frontend/exam/proctoring/tap.js?url&no-inline", () => ({ default: "tap.js" }));
 const { listen } = await import("../frontend/exam/proctoring/listen");
 
-type Node = { port: { onmessage?: (event: { data: Int16Array }) => void }; connect(): void };
+type Node = {
+  port: { onmessage?: (event: { data: { samples: Int16Array; at: number } }) => void };
+  connect(): void;
+};
 const nodes: Node[] = [];
 let stopped = 0;
 const { AudioContext, AudioWorkletNode, setInterval } = globalThis;
@@ -59,7 +62,8 @@ afterEach(() => {
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: mediaDevices });
 });
 
-const send = (node: Node) => node.port.onmessage?.({ data: new Int16Array(4096) });
+const send = (node: Node) =>
+  node.port.onmessage?.({ data: { samples: new Int16Array(4096), at: 256 } });
 const settle = () => new Promise((done) => setTimeout(done, 5));
 
 test("listening ends when no more sound arrives", async () => {

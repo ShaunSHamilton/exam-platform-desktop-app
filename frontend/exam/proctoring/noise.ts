@@ -28,6 +28,11 @@ class Stretch {
     return this.since !== undefined;
   }
 
+  /** How much was heard in the last two seconds. */
+  get recentMs() {
+    return this.recent.reduce((sum, heard) => sum + heard.ms, 0);
+  }
+
   add(ms: number, now: number): NoiseSignal[] {
     if (ms > 0) {
       this.recent.push({ at: now, ms });
@@ -35,7 +40,7 @@ class Stretch {
     }
     this.recent = this.recent.filter(({ at }) => now - at < windowMs);
     if (this.since === undefined) {
-      if (this.recent.reduce((sum, heard) => sum + heard.ms, 0) < this.needMs) return [];
+      if (this.recentMs < this.needMs) return [];
       this.since = this.recent[0]!.at;
       return [{ kind: "Noise", voice: this.voice }];
     }
@@ -68,7 +73,8 @@ export class NoiseWatch {
     const loud = level > Math.max((this.floor ?? level) + loudStep, loudLeast);
     this.floor = Math.min(level, (this.floor ?? level) + (floorRise * ms) / 1_000);
     // Talking is loud too, and is already reported.
-    const heard = loud && !this.voice.active && voiceMs < ms / 2 ? ms : 0;
+    const talking = this.voice.recentMs >= voiceNeedMs / 2;
+    const heard = loud && !talking && voiceMs < ms / 2 ? ms : 0;
     return [...signals, ...this.loud.add(heard, now)];
   }
 

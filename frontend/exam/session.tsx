@@ -115,8 +115,8 @@ function Page({
   const [captureState, capture] = useState<CaptureState>("idle");
   const capturing = captureState !== "idle";
   const [active, activate] = useState<Playback | null>(null);
-  const sounding = capturing || active !== null;
-  useEffect(() => (sounding ? holdSound() : undefined), [sounding]);
+  const playing = active !== null;
+  useEffect(() => (playing ? holdSound() : undefined), [playing]);
   const initial = useRef<Answer | undefined>(undefined);
   const [state, report] = useState<SaveState>();
   const changed = useRef(false);

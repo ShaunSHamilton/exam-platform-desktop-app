@@ -8,6 +8,8 @@ type Mode = NonNullable<Proctoring["microphone"]>;
 
 /** Lets echoes of what the app played die out. */
 const resumeMs = 1_000;
+/** The system may ask the candidate first, and they may not answer. */
+const askingMs = 15_000;
 const neverHeardMs = 60_000;
 const mutedMs = 5 * 60_000;
 
@@ -49,14 +51,19 @@ export function Microphone({
     function start() {
       const current = (controller = new AbortController());
       setStatus("Starting microphone…");
+      timer = setTimeout(() => {
+        setStatus("Allow this app to use your microphone.");
+        report(false);
+      }, askingMs);
       void listen(
         current.signal,
-        (heard, ms) => {
+        (heard, ms, at) => {
+          clearTimeout(timer);
           silentMs = heard.silent ? silentMs + ms : 0;
           everHeard ||= !heard.silent;
           const working = silentMs < (everHeard ? mutedMs : neverHeardMs);
           report(working);
-          const found = watch.next(heard, ms, performance.now());
+          const found = watch.next(heard, ms, at);
           signals(found);
           const talking = watch.talking ? "Voice heard" : "Listening for voices";
           setStatus(working ? talking : "The microphone gives no sound. Is it muted?");

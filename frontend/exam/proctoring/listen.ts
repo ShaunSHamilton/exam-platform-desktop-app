@@ -5,6 +5,8 @@ import tap from "./tap.js?url&no-inline";
 /** The voice detector only understands this rate. */
 const sampleRate = 16_000;
 const maxWaiting = 20;
+/** The time is when the sound was made. Checking it can lag behind on a slow computer. */
+type Batch = { samples: Int16Array<ArrayBuffer>; at: number };
 /** Sound comes in several times a second. Without any for this long, something broke. */
 const stalledMs = 5_000;
 
@@ -32,7 +34,7 @@ const unchanged = {
  */
 export async function listen(
   signal: AbortSignal,
-  onHeard: (heard: Heard, ms: number) => void,
+  onHeard: (heard: Heard, ms: number, at: number) => void,
   onEnd: () => void,
 ) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: unchanged, video: false });
@@ -59,15 +61,15 @@ export async function listen(
     const node = new AudioWorkletNode(context, "tap");
     let waiting = 0;
     node.onprocessorerror = onEnd;
-    node.port.onmessage = ({ data }: MessageEvent<Int16Array>) => {
+    node.port.onmessage = ({ data }: MessageEvent<Batch>) => {
       // A computer that cannot keep up skips sound instead of falling behind.
       if (signal.aborted || waiting >= maxWaiting) return;
       waiting++;
-      void queue<Heard>(signal, "hear", new Uint8Array(data.buffer))
+      void queue<Heard>(signal, "hear", new Uint8Array(data.samples.buffer))
         .then((heard) => {
           if (signal.aborted) return;
           alive = true;
-          onHeard(heard, (data.length / sampleRate) * 1_000);
+          onHeard(heard, (data.samples.length / sampleRate) * 1_000, data.at);
         })
         .catch(() => {
           if (!signal.aborted) onEnd();
