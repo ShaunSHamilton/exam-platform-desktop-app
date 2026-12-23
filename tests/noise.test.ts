@@ -5,7 +5,7 @@ const batch = 256;
 const quiet: Heard = { voiceMs: 0, level: -70, silent: false };
 const talk: Heard = { voiceMs: 200, level: -25, silent: false };
 const word: Heard = { voiceMs: 120, level: -35, silent: false };
-const bang: Heard = { voiceMs: 0, level: -15, silent: false };
+const bang: Heard = { voiceMs: 48, level: -15, silent: false };
 
 function listen(parts: [Heard, number][], sounds = false) {
   const watch = new NoiseWatch(sounds);

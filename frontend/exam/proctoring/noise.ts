@@ -68,7 +68,7 @@ export class NoiseWatch {
     const loud = level > Math.max((this.floor ?? level) + loudStep, loudLeast);
     this.floor = Math.min(level, (this.floor ?? level) + (floorRise * ms) / 1_000);
     // Talking is loud too, and is already reported.
-    const heard = loud && !this.voice.active && voiceMs === 0 ? ms : 0;
+    const heard = loud && !this.voice.active && voiceMs < ms / 2 ? ms : 0;
     return [...signals, ...this.loud.add(heard, now)];
   }
 
