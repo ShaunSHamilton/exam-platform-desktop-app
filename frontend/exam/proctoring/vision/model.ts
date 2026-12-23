@@ -2,7 +2,8 @@ import { FaceLandmarker } from "@mediapipe/tasks-vision";
 import wasmLoader from "@mediapipe/tasks-vision/vision_wasm_module_internal.js?url";
 import wasmBinaryPath from "@mediapipe/tasks-vision/vision_wasm_module_internal.wasm?url";
 
-export type Request = { frame: ImageData; at: number };
+/** Pixels go without their ImageData. WebKitGTK repeats old pictures when it is sent along. */
+export type Request = { pixels: ArrayBuffer; width: number; height: number; at: number };
 export type Response = { faces: number } | { ready: true } | { error: string };
 type Port = {
   postMessage(response: Response): void;
@@ -32,7 +33,8 @@ export function serve(port: Port, canvas?: HTMLCanvasElement) {
   landmarker.then(() => port.postMessage({ ready: true }), fail);
   port.onmessage = async ({ data }) => {
     try {
-      const { faceLandmarks } = (await landmarker).detectForVideo(data.frame, data.at);
+      const picture = new ImageData(new Uint8ClampedArray(data.pixels), data.width, data.height);
+      const { faceLandmarks } = (await landmarker).detectForVideo(picture, data.at);
       port.postMessage({ faces: faceLandmarks.length });
     } catch (error) {
       fail(error);

@@ -79,8 +79,10 @@ async function openModel(): Promise<Detector> {
     full: true,
     async faces(frame) {
       const result = answer(answerMs);
-      const request: Request = { frame, at: performance.now() };
-      port.postMessage(request, [frame.data.buffer]);
+      const { width, height } = frame;
+      const pixels = frame.data.buffer;
+      const request: Request = { pixels, width, height, at: performance.now() };
+      port.postMessage(request, [pixels]);
       const data = await result;
       return "faces" in data ? data.faces : 0;
     },
