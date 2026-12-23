@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
+import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
+import { jitter } from "../frontend/exam/proctoring/proctoring";
 import { Reports } from "../frontend/exam/proctoring/reports";
 
 const focus = { kind: "WindowFocus", focused: false } as const;
@@ -136,4 +138,77 @@ test("failed submission resumes monitoring on the same attempt", async () => {
   await expect(reports.submit()).rejects.toMatchObject({ status: 503 });
   reports.signal("a", focus);
   expect(requests).toEqual(["submit", "event"]);
+});
+
+test("input and timer signals need their own setting as well as a trigger", async () => {
+  const { api, requests } = recorder();
+  const input = { kind: "RestrictedInput", input: "Copy", blocked: false } as const;
+  const interval = { kind: "Interval" } as const;
+  const shots = { ...screenshots, triggers: ["RestrictedInput", "Interval"] } as const;
+  const off = new Reports(
+    api,
+    { events: ["RestrictedInput"], screenshots: { ...shots, triggers: [...shots.triggers] } },
+    () => {},
+  );
+  off.signal("a", input);
+  off.signal("a", interval);
+  expect(requests).toEqual([]);
+  const on = new Reports(
+    api,
+    {
+      events: ["RestrictedInput"],
+      restrictedInput: "Detect",
+      screenshots: { ...shots, triggers: [...shots.triggers], intervalSeconds: 60 },
+    },
+    () => {},
+  );
+  on.signal("a", input);
+  on.signal("a", interval);
+  await on.submit();
+  expect(requests.map((r) => ("event" in r ? `${r.kind}:${r.event.kind}` : r.kind))).toEqual([
+    "event:RestrictedInput",
+    "screenshot:RestrictedInput",
+    "screenshot:Interval",
+    "submit",
+  ]);
+});
+
+test("restricted input is reported once a second and only prevented in block mode", () => {
+  for (const block of [false, true]) {
+    const target = new EventTarget() as Document;
+    const seen: unknown[] = [];
+    const stop = watchInput(target, block, (input, blocked) => seen.push([input, blocked]));
+    const fire = (type: string, keys = {}) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), keys);
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(fire("paste")).toBe(block);
+    expect(fire("contextmenu")).toBe(block);
+    expect(fire("keydown", { key: "p", ctrlKey: true })).toBe(block);
+    expect(fire("keydown", { key: "p", ctrlKey: true, repeat: true })).toBe(block);
+    expect(fire("beforeinput", { inputType: "insertFromDrop" })).toBe(block);
+    expect(fire("beforeinput", { inputType: "insertText" })).toBe(false);
+    expect(fire("keydown", { key: "p" })).toBe(false);
+    expect(fire("keyup", { key: "PrintScreen" })).toBe(false);
+    stop();
+    expect(fire("copy")).toBe(false);
+    expect(seen).toEqual([
+      ["Paste", block],
+      ["ContextMenu", block],
+      ["Print", block],
+      ["PrintScreen", false],
+    ]);
+  }
+});
+
+test("print shortcuts cover Windows, Linux and macOS", () => {
+  expect(restrictedKey({ key: "P", ctrlKey: false, metaKey: true })).toBe("Print");
+  expect(restrictedKey({ key: "p", ctrlKey: true, metaKey: false })).toBe("Print");
+  expect(restrictedKey({ key: "a", ctrlKey: true, metaKey: false })).toBeUndefined();
+});
+
+test("timed screenshots vary around the configured interval", () => {
+  expect(jitter(60_000, 0)).toBe(45_000);
+  expect(jitter(60_000, 1)).toBe(75_000);
 });

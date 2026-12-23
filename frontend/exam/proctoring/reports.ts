@@ -3,11 +3,31 @@ import type { Proctoring, ProctorSignal } from "../model";
 
 type Trigger = ProctorSignal["kind"];
 
+function detects(config: Proctoring, trigger: Trigger) {
+  switch (trigger) {
+    case "FaceLost":
+      return config.faceDetection === true;
+    case "RestrictedInput":
+      return config.restrictedInput !== undefined;
+    case "Interval":
+      return config.screenshots?.intervalSeconds !== undefined;
+    default:
+      return true;
+  }
+}
+
 export function takesScreenshot(config: Proctoring, trigger: Trigger) {
+  return detects(config, trigger) && config.screenshots?.triggers.includes(trigger) === true;
+}
+
+export function sendsEvent(config: Proctoring, trigger: Trigger) {
   return (
-    (trigger !== "FaceLost" || config.faceDetection === true) &&
-    config.screenshots?.triggers.includes(trigger) === true
+    trigger !== "Interval" && detects(config, trigger) && config.events?.includes(trigger) === true
   );
+}
+
+export function watches(config: Proctoring, trigger: Trigger) {
+  return sendsEvent(config, trigger) || takesScreenshot(config, trigger);
 }
 
 export class Reports {
@@ -37,11 +57,7 @@ export class Reports {
         });
       this.pending.add(work);
     };
-    if (
-      (signal.kind === "WindowFocus" || signal.kind === "QuestionNavigation") &&
-      this.config.events?.includes(signal.kind)
-    )
-      send("event");
+    if (sendsEvent(this.config, signal.kind)) send("event");
     if (takesScreenshot(this.config, signal.kind)) {
       if (signal.kind === "QuestionSubmission" || signal.kind === "QuestionNavigation") {
         return new Promise<void>((captured) => send("screenshot", captured));

@@ -2,18 +2,24 @@ export type ProctorSignal =
   | { kind: "WindowFocus"; focused: boolean }
   | { kind: "QuestionNavigation"; toQuestionId: string }
   | { kind: "QuestionSubmission" }
-  | { kind: "FaceLost" };
+  | { kind: "FaceLost" }
+  | { kind: "WindowState"; minimized: boolean }
+  | { kind: "RestrictedInput"; input: RestrictedInput; blocked: boolean }
+  | { kind: "Interval" };
+export type RestrictedInput = "Copy" | "Cut" | "Paste" | "ContextMenu" | "Print" | "PrintScreen";
 export type ProctorEvent = ProctorSignal & { questionId: string; at: number };
 export type Proctoring = {
-  events?: ("WindowFocus" | "QuestionNavigation")[];
+  events?: Exclude<ProctorSignal["kind"], "Interval">[];
   webcam?: boolean;
   faceDetection?: boolean;
   screenshots?: {
     triggers: ProctorSignal["kind"][];
     maxWidth: number;
     maxHeight: number;
+    intervalSeconds?: number;
   };
   monitors?: "Detect" | "AllowDisable";
+  restrictedInput?: "Detect" | "Block";
 };
 
 export type Section = { title: string; ids: string[] };
