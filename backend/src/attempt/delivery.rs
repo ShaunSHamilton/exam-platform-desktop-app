@@ -3,11 +3,11 @@ use std::time::{Duration, Instant};
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, State, Webview, ipc::JavaScriptChannelId};
+use tauri::{AppHandle, Manager, State, Webview, ipc::JavaScriptChannelId};
 use tracing::Instrument;
 
 use super::{
-    Attempt, Desktop, View,
+    Attempt, Desktop, ExamShield, View,
     foreground::Foreground,
     proctoring::{self, Event, Policy, Size},
 };
@@ -283,7 +283,8 @@ async fn deliver_inner(
     let submitting = matches!(expected, Expected::Submission);
     let submission_guard = submitting.then_some(attempt);
     let request = if let Expected::Screenshot(size) = expected {
-        let Some(shot) = proctoring::capture(size, shown)
+        let shield = app.state::<ExamShield>();
+        let Some(shot) = proctoring::capture(size, shown, &shield)
             .await
             .map_err(|status| status.as_u16())?
         else {

@@ -61,6 +61,11 @@ export function AttemptProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const showsExam = view?.page === "exam";
+  useEffect(() => {
+    if (view && !showsExam) void invoke("exam_hidden").catch(() => undefined);
+  }, [view, showsExam]);
+
   async function run(action: Action, args?: InvokeArgs) {
     setBusy(true);
     setError("");

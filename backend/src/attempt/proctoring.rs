@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-use super::foreground::{self, Foreground};
+use super::{
+    ExamShield,
+    foreground::{self, Foreground},
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(super) enum Trigger {
@@ -134,6 +137,8 @@ pub struct Policy {
     restricted_input: Option<InputMode>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) focused_app: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) content_protection: bool,
 }
 
 impl Policy {
@@ -231,6 +236,7 @@ fn display(shown: Option<Foreground>) -> Option<xcap::Monitor> {
 pub(super) async fn capture(
     size: Size,
     shown: Option<Foreground>,
+    shield: &ExamShield,
 ) -> Result<Option<Screenshot>, StatusCode> {
     static CAPTURES: Semaphore = Semaphore::const_new(2);
     let permit = tokio::time::timeout(Duration::from_secs(5), CAPTURES.acquire())
@@ -238,6 +244,9 @@ pub(super) async fn capture(
         .ok()
         .and_then(Result::ok)
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+    // Dropping either copy hides the exam again, so a capture that hangs cannot keep it visible.
+    let lease = shield.lease();
+    let visible = lease.clone();
     let task = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         // The wait for a permit can outlast the visit, or the candidate can move on again.
@@ -248,7 +257,11 @@ pub(super) async fn capture(
         if shown == Some(Foreground::Exam) {
             return Some(None);
         }
-        jpeg(display(shown)?.capture_image().ok()?, size).map(Some)
+        let display = display(shown)?;
+        visible.lower();
+        let frame = display.capture_image();
+        drop(visible);
+        jpeg(frame.ok()?, size).map(Some)
     });
     tokio::time::timeout(Duration::from_secs(5), task)
         .await

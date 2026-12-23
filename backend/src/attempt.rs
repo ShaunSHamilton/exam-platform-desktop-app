@@ -12,6 +12,7 @@ pub mod delivery;
 pub mod displays;
 mod foreground;
 mod proctoring;
+mod shield;
 
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
@@ -103,6 +104,17 @@ impl Drop for Attempt {
             expiry.abort();
         }
     }
+}
+
+type ExamShield = shield::Shield<shield::ExamWindow>;
+
+pub fn manage(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("missing exam window")?;
+    app.manage(ExamShield::new(shield::ExamWindow(window)));
+    app.manage(Desktop::new()?);
+    Ok(())
 }
 
 pub struct Desktop {
@@ -271,6 +283,16 @@ pub async fn view(desktop: State<'_, Desktop>) -> Result<View, ()> {
     Ok(desktop.attempt.lock().await.view.clone())
 }
 
+/// Protection outlives the attempt until the page has removed the questions.
+#[tauri::command]
+pub async fn exam_hidden(app: AppHandle, desktop: State<'_, Desktop>) -> Result<(), ()> {
+    let attempt = desktop.attempt.lock().await;
+    if !matches!(attempt.view, View::Exam { .. }) {
+        app.state::<ExamShield>().protect(false);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn start(
     app: AppHandle,
@@ -298,6 +320,9 @@ pub async fn start(
     let credentials = result?;
     let duration = Duration::from_secs(credentials.expires_in).saturating_sub(SUBMISSION_GRACE);
     let deadline = Instant::now().checked_add(duration).ok_or(UNAVAILABLE)?;
+    if proctoring.content_protection {
+        app.state::<ExamShield>().protect(true);
+    }
     *attempt = Attempt::new(
         &app,
         credentials,

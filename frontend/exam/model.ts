@@ -22,6 +22,7 @@ export type Proctoring = {
   monitors?: "Detect" | "AllowDisable";
   restrictedInput?: "Detect" | "Block";
   focusedApp?: boolean;
+  contentProtection?: boolean;
 };
 
 export type Section = { title: string; ids: string[] };

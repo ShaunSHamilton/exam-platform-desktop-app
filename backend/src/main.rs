@@ -47,6 +47,7 @@ fn main() -> ExitCode {
             attempt::connect,
             attempt::view,
             attempt::start,
+            attempt::exam_hidden,
             attempt::delivery::deliver,
             attempt::delivery::wait,
             attempt::displays::display_settings,
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
             update::install_update
         ])
         .setup(|app| {
-            app.manage(attempt::Desktop::new()?);
+            attempt::manage(app.handle())?;
             app.manage(update::Updates::new()?);
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if let Err(err) = app.deep_link().register_all() {
