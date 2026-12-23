@@ -1,58 +1,82 @@
 import { invoke } from "@tauri-apps/api/core";
 import { availableMonitors, currentMonitor, primaryMonitor } from "@tauri-apps/api/window";
 import { useEffect, useEffectEvent, useState } from "react";
+import { nativeWait } from "./wait";
+
+const checkMs = 2_000;
+
+type Check = { count: number; mirrored: boolean; covered?: boolean };
+
+/** Remembers the last report. One display without a mirror is the normal case, so it is not news. */
+export class DisplayChanges {
+  private last = "1 false";
+
+  changed({ count, mirrored }: Check) {
+    const next = `${count} ${mirrored}`;
+    if (next === this.last) return false;
+    this.last = next;
+    return true;
+  }
+}
+
+async function removable() {
+  const [monitors, primary, current] = await Promise.all([
+    availableMonitors(),
+    primaryMonitor(),
+    currentMonitor(),
+  ]);
+  if (monitors.length < 2) return [];
+  return monitors.flatMap(({ name }) =>
+    name?.startsWith("\\\\.\\DISPLAY") && name !== primary?.name && name !== current?.name
+      ? [name]
+      : [],
+  );
+}
 
 export function Displays({
   allowDisable,
+  onChange,
   onStatus,
 }: {
   allowDisable: boolean;
+  onChange: (count: number, mirrored: boolean) => void;
   onStatus: (working: boolean) => void;
 }) {
-  const [count, setCount] = useState<number>();
+  const [check, setCheck] = useState<Check>();
+  const [failed, setFailed] = useState(false);
   const [options, setOptions] = useState<string[]>([]);
   const [disabled, setDisabled] = useState(false);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [changes] = useState(() => new DisplayChanges());
+  const change = useEffectEvent(onChange);
   const status = useEffectEvent(onStatus);
 
   useEffect(() => {
     let stopped = false;
-    let timer: number;
-    async function check() {
-      try {
-        const monitors = await availableMonitors();
-        const names: string[] = [];
-        if (allowDisable && !disabled && monitors.length > 1) {
-          const [primary, current] = await Promise.all([primaryMonitor(), currentMonitor()]);
-          for (const { name } of monitors) {
-            if (
-              name?.startsWith("\\\\.\\DISPLAY") &&
-              name !== primary?.name &&
-              name !== current?.name
-            )
-              names.push(name);
-          }
-        }
-        if (stopped) return;
-        setCount(monitors.length);
-        setOptions(names);
-        status(monitors.length > 0);
-      } catch {
-        if (stopped) return;
-        setCount(0);
-        status(false);
-      }
-      if (!stopped) timer = window.setTimeout(check, 3000);
+    async function run() {
+      const next = await invoke<Check>("check_displays").catch(() => undefined);
+      const names = allowDisable && !disabled ? await removable().catch(() => []) : [];
+      if (stopped) return;
+      setFailed(!next?.count);
+      setOptions(names);
+      status(Boolean(next?.count) && next?.covered !== false);
+      if (!next?.count) return;
+      setCheck(next);
+      if (changes.changed(next)) change(next.count, next.mirrored);
     }
-    void check();
+    void (async () => {
+      while (!stopped) {
+        await run();
+        await nativeWait(checkMs);
+      }
+    })();
     return () => {
       stopped = true;
-      clearTimeout(timer);
     };
-  }, [allowDisable, disabled]);
+  }, [allowDisable, disabled, changes]);
 
-  async function change(name?: string) {
+  async function adjust(name?: string) {
     setBusy(true);
     setError(false);
     try {
@@ -67,19 +91,26 @@ export function Displays({
     }
   }
 
-  if (count === 0) return <span role="alert">Could not check displays.</span>;
-  if (!count || count === 1) return null;
+  if (failed) return <span role="alert">Could not check displays.</span>;
+  if (!check || (check.count === 1 && !check.mirrored)) return null;
   return (
     <div className="display-check">
-      <span role="status">{count} displays detected.</span>
+      <span role="status">
+        {check.count} displays detected.
+        {check.mirrored && " Turn off mirroring."}
+        {check.covered && !check.mirrored && " The others are covered."}
+      </span>
+      {check.covered === false && (
+        <span role="alert">Could not cover a display. Disconnect it.</span>
+      )}
       {allowDisable && (
         <>
           {options.map((name) => (
-            <button key={name} disabled={busy} onClick={() => change(name)}>
+            <button key={name} disabled={busy} onClick={() => adjust(name)}>
               Disable {name.slice(4)} until exam ends
             </button>
           ))}
-          <button disabled={busy} onClick={() => change()}>
+          <button disabled={busy} onClick={() => adjust()}>
             Display settings
           </button>
           {error && <span role="alert">Disconnect the extra display in system settings.</span>}

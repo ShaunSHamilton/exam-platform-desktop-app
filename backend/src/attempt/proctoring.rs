@@ -1,6 +1,10 @@
 use std::time::Duration;
 
-use image::{DynamicImage, RgbaImage, codecs::jpeg::JpegEncoder};
+use image::{
+    DynamicImage, RgbaImage,
+    codecs::jpeg::JpegEncoder,
+    imageops::{replace, thumbnail},
+};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,6 +27,7 @@ pub(super) enum Trigger {
     ConnectionLost,
     Suspended,
     MonitoringStatus,
+    Displays,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -78,6 +83,10 @@ enum Details {
         component: Component,
         working: bool,
     },
+    Displays {
+        count: u32,
+        mirrored: bool,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -116,6 +125,7 @@ impl Event {
             Details::ConnectionLost { .. } => Trigger::ConnectionLost,
             Details::Suspended { .. } => Trigger::Suspended,
             Details::MonitoringStatus { .. } => Trigger::MonitoringStatus,
+            Details::Displays { .. } => Trigger::Displays,
         }
     }
 }
@@ -125,6 +135,8 @@ impl Event {
 pub(super) struct Size {
     max_width: u32,
     max_height: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    all_displays: bool,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -145,6 +157,7 @@ struct Screenshots {
 enum MonitorMode {
     Detect,
     AllowDisable,
+    Block,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -198,6 +211,10 @@ impl Policy {
         Ok(policy)
     }
 
+    pub(super) fn cover_displays(&self) -> bool {
+        matches!(self.monitors, Some(MonitorMode::Block))
+    }
+
     pub(super) fn requires_screenshots(&self) -> bool {
         self.screenshots
             .as_ref()
@@ -208,6 +225,7 @@ impl Policy {
         match trigger {
             Trigger::FaceLost => self.face_detection,
             Trigger::RestrictedInput => self.restricted_input.is_some(),
+            Trigger::Displays => self.monitors.is_some(),
             Trigger::Interval => self
                 .screenshots
                 .as_ref()
@@ -256,6 +274,31 @@ fn jpeg(frame: RgbaImage, size: Size) -> Option<Screenshot> {
         width: image.width(),
         height: image.height(),
     })
+}
+
+/// Puts every display in one picture, from left to right.
+fn stitch(mut frames: Vec<(i32, RgbaImage)>, size: Size) -> RgbaImage {
+    frames.sort_by_key(|(x, _)| *x);
+    let width: u32 = frames.iter().map(|(_, frame)| frame.width()).sum();
+    let height = frames.iter().map(|(_, frame)| frame.height()).max();
+    let scale = (f64::from(size.max_width) / f64::from(width.max(1)))
+        .min(f64::from(size.max_height) / f64::from(height.unwrap_or(1).max(1)))
+        .min(1.0);
+    let scaled = |length: u32| ((f64::from(length) * scale) as u32).max(1);
+    let parts: Vec<_> = frames
+        .iter()
+        .map(|(_, frame)| thumbnail(frame, scaled(frame.width()), scaled(frame.height())))
+        .collect();
+    let mut picture = RgbaImage::new(
+        parts.iter().map(RgbaImage::width).sum(),
+        parts.iter().map(RgbaImage::height).max().unwrap_or(1),
+    );
+    let mut x = 0;
+    for part in &parts {
+        replace(&mut picture, part, x, 0);
+        x += i64::from(part.width());
+    }
+    picture
 }
 
 fn display(shown: Option<Foreground>) -> Option<xcap::Monitor> {
@@ -324,6 +367,7 @@ pub(super) async fn works(shield: &ExamShield, attempt: Option<(&Desktop, &str)>
     let size = Size {
         max_width: 320,
         max_height: 320,
+        all_displays: false,
     };
     capture(size, None, shield, attempt).await.is_ok()
 }
@@ -392,13 +436,25 @@ async fn capture_once(
         if shown == Some(Foreground::Exam) {
             return Ok(None);
         }
-        let display = display(shown).ok_or("no display")?;
+        let displays = if size.all_displays {
+            xcap::Monitor::all().map_err(|err| err.to_string())?
+        } else {
+            vec![display(shown).ok_or("no display")?]
+        };
         if !visible.lower() {
             return Err("the exam window stayed hidden".into());
         }
-        let frame = display.capture_image();
+        let frames: Result<Vec<_>, _> = displays
+            .iter()
+            .map(|display| Ok::<_, xcap::XCapError>((display.x()?, display.capture_image()?)))
+            .collect();
         drop(visible);
-        let frame = frame.map_err(|err| err.to_string())?;
+        let mut frames = frames.map_err(|err| err.to_string())?;
+        let frame = if frames.len() == 1 {
+            frames.remove(0).1
+        } else {
+            stitch(frames, size)
+        };
         if blank(&frame) {
             return Err("blank frame".into());
         }
@@ -422,6 +478,7 @@ mod tests {
         let size = Size {
             max_width: 128,
             max_height: 72,
+            all_displays: false,
         };
         for (w, h, expected) in [
             (400, 200, (128, 64)),
@@ -434,6 +491,26 @@ mod tests {
                 image::load_from_memory_with_format(&shot.bytes, image::ImageFormat::Jpeg).unwrap();
             assert_eq!(image.dimensions(), expected);
         }
+    }
+
+    #[test]
+    fn all_displays_share_one_picture_from_left_to_right() {
+        let size = Size {
+            max_width: 200,
+            max_height: 200,
+            all_displays: true,
+        };
+        let solid = |width, height, red| {
+            RgbaImage::from_pixel(width, height, image::Rgba([red, 0, 0, 255]))
+        };
+        let picture = stitch(
+            vec![(100, solid(300, 100, 9)), (-1, solid(100, 200, 5))],
+            size,
+        );
+        assert_eq!(picture.dimensions(), (200, 100));
+        assert_eq!(picture.get_pixel(0, 99)[0], 5);
+        assert_eq!(picture.get_pixel(199, 49)[0], 9);
+        assert_eq!(picture.get_pixel(199, 99)[3], 0);
     }
 
     #[test]

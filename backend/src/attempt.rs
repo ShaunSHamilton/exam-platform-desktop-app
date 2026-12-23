@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 
 use crate::update::Updates;
 
+pub mod covers;
 pub mod delivery;
 pub mod displays;
 mod foreground;
@@ -75,6 +76,7 @@ struct Attempt {
     view: View,
     expiry: Option<tauri::async_runtime::JoinHandle<()>>,
     proctoring: proctoring::Policy,
+    covers: covers::Covers,
     #[cfg(windows)]
     disabled: Option<displays::Disabled>,
 }
@@ -92,6 +94,7 @@ impl Attempt {
             view,
             expiry: Some(expiry),
             proctoring: proctoring::Policy::default(),
+            covers: covers::Covers::default(),
             #[cfg(windows)]
             disabled: None,
         }

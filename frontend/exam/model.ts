@@ -8,7 +8,8 @@ export type ProctorSignal =
   | { kind: "Interval" }
   | { kind: "ConnectionLost"; offlineMs: number }
   | { kind: "Suspended"; durationMs: number }
-  | { kind: "MonitoringStatus"; component: Monitor; working: boolean };
+  | { kind: "MonitoringStatus"; component: Monitor; working: boolean }
+  | { kind: "Displays"; count: number; mirrored: boolean };
 export type Monitor =
   | "Screenshots"
   | "ExamWindow"
@@ -29,8 +30,9 @@ export type Proctoring = {
     intervalSeconds?: number;
     awaySeconds?: number;
     required?: boolean;
+    allDisplays?: boolean;
   };
-  monitors?: "Detect" | "AllowDisable";
+  monitors?: "Detect" | "AllowDisable" | "Block";
   restrictedInput?: "Detect" | "Block";
   focusedApp?: boolean;
   contentProtection?: boolean;

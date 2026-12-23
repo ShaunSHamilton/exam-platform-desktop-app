@@ -53,6 +53,7 @@ fn main() -> ExitCode {
             attempt::link::connection,
             attempt::check_screenshots,
             attempt::protection_works,
+            attempt::displays::check_displays,
             attempt::displays::display_settings,
             #[cfg(windows)]
             attempt::displays::disable_display,
@@ -60,6 +61,11 @@ fn main() -> ExitCode {
             update::check_update,
             update::install_update
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                attempt::covers::close(window.app_handle());
+            }
+        })
         .setup(|app| {
             attempt::manage(app.handle())?;
             app.manage(update::Updates::new()?);
