@@ -40,6 +40,7 @@ export function monitored(config: Proctoring) {
     config.faceDetection === true ||
     config.monitors ||
     config.restrictedInput ||
+    config.contentProtection === true ||
     triggers.some((trigger) => takesScreenshot(config, trigger)),
   );
 }
@@ -83,6 +84,13 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
         {config.monitors && <li>The app checks how many displays are connected.</li>}
         {config.focusedApp === true && watches(config, "WindowFocus") && (
           <li>If you switch to another app, the exam service receives its name.</li>
+        )}
+        {config.contentProtection === true && (
+          <li>
+            Where your system supports it, the exam window is hidden from screen recording and
+            sharing, except for a moment while a monitoring screenshot is taken. End screen sharing
+            before you start.
+          </li>
         )}
         {config.restrictedInput === "Block" && (
           <li>
