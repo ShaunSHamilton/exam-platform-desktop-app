@@ -359,7 +359,7 @@ test("software is reported when it starts and once it has been gone for two chec
   const zoom = { category: "Meeting", app: "Zoom" } as const;
   const obs = { category: "Recording", app: "OBS Studio" } as const;
   const checks = [[zoom], [zoom, obs], [obs], [zoom, obs], [], [], []];
-  expect(checks.map((found) => changes.next({ found: [...found], complete: true }))).toEqual([
+  expect(checks.map((found) => changes.next({ found: [...found], missing: [] }))).toEqual([
     [{ ...zoom, running: true }],
     [{ ...obs, running: true }],
     [],
@@ -376,10 +376,11 @@ test("software is reported when it starts and once it has been gone for two chec
 test("a check that could not look everywhere does not say software stopped", () => {
   const changes = new SoftwareChanges();
   const zoom = { category: "Meeting", app: "Zoom" } as const;
-  changes.next({ found: [zoom], complete: true });
-  const partial = { found: [], complete: false };
-  expect([1, 2, 3].flatMap(() => changes.next(partial))).toEqual([]);
-  const full = { found: [], complete: true };
+  const obs = { category: "Recording", app: "OBS Studio" } as const;
+  changes.next({ found: [zoom, obs], missing: [] });
+  const partial = { found: [], missing: ["Meeting" as const] };
+  expect([1, 2, 3].flatMap(() => changes.next(partial))).toEqual([{ ...obs, running: false }]);
+  const full = { found: [], missing: [] };
   expect([1, 2].map(() => changes.next(full).length)).toEqual([0, 1]);
 });
 

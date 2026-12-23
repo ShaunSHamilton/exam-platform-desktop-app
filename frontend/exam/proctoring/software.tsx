@@ -22,15 +22,15 @@ type Settings = NonNullable<Proctoring["software"]>;
 
 const key = ({ category, app }: FoundSoftware) => `${category} ${app}`;
 const names = (found: FoundSoftware[]) => [...new Set(found.map(({ app }) => app))].join(", ");
-/** Some software cannot be looked for on some systems. The check is then not complete. */
-type Check = { found: FoundSoftware[]; complete: boolean };
+/** Some kinds of software cannot be looked for on some systems. Those are missing. */
+type Check = { found: FoundSoftware[]; missing: SoftwareCategory[] };
 const check = () => invoke<Check>("check_software");
 
 /** Turns checks into starts and stops. An app has to be gone twice, so a restart is not news. */
 export class SoftwareChanges {
   private running = new Map<string, { found: FoundSoftware; missed: boolean }>();
 
-  next({ found, complete }: Check) {
+  next({ found, missing }: Check) {
     const changes: (FoundSoftware & { running: boolean })[] = [];
     const now = new Set(found.map(key));
     for (const software of found) {
@@ -38,7 +38,7 @@ export class SoftwareChanges {
       this.running.set(key(software), { found: software, missed: false });
     }
     for (const [id, entry] of this.running) {
-      if (now.has(id) || !complete) continue;
+      if (now.has(id) || missing.includes(entry.found.category)) continue;
       if (entry.missed) {
         this.running.delete(id);
         changes.push({ ...entry.found, running: false });
@@ -97,6 +97,13 @@ export function SoftwareNotice({ settings }: { settings: Settings }) {
       {settings.watch.includes("Meeting") &&
         " It reads window titles to find calls in a browser. Titles are never sent."}
       {failed && <strong role="alert"> The app could not check what is running.</strong>}
+      {result && result.missing.length > 0 && (
+        <span role="status">
+          {" "}
+          It cannot look for {result.missing.map((category) => labels[category]).join(", ")} on this
+          computer.
+        </span>
+      )}
       {result && result.found.length > 0 && (
         <strong role="alert"> {advice(result.found, settings.mustClose)}</strong>
       )}
@@ -114,7 +121,7 @@ export function SoftwareWatch({
   const [changes] = useState(() => new SoftwareChanges());
   const [found, setFound] = useState<FoundSoftware[]>([]);
   useSoftware(checkMs, (result) => {
-    onStatus(result?.complete ?? false);
+    onStatus(result?.missing.length === 0);
     if (!result) return;
     setFound(result.found);
     for (const change of changes.next(result)) onChange(change);

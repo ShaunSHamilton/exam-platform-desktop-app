@@ -201,6 +201,9 @@ const BROWSERS: &[&str] = &[
     "brave browser",
     "brave-browser",
     "opera",
+    "opera internet browser",
+    "org.mozilla.firefox",
+    "firefox_firefox",
     "vivaldi",
     "vivaldi-bin",
     "arc",
@@ -312,11 +315,11 @@ mod session {
     }
 
     /// Processes with a visible window that is left out of screenshots.
-    pub fn hidden_windows() -> Vec<u32> {
+    pub fn hidden_windows() -> Option<Vec<u32>> {
         let mut found = Vec::new();
-        let _ = unsafe { EnumWindows(Some(visit), LPARAM(&raw mut found as isize)) };
+        unsafe { EnumWindows(Some(visit), LPARAM(&raw mut found as isize)) }.ok()?;
         found.retain(|pid| *pid != std::process::id());
-        found
+        Some(found)
     }
 }
 
@@ -326,24 +329,26 @@ mod session {
         cfg!(target_os = "linux") && std::env::var_os("XRDP_SESSION").is_some()
     }
 
-    pub fn hidden_windows() -> Vec<u32> {
-        Vec::new()
+    /// Linux has no such windows. macOS does, and this app cannot find them yet.
+    pub fn hidden_windows() -> Option<Vec<u32>> {
+        cfg!(target_os = "linux").then(Vec::new)
     }
 }
 
 #[derive(Default, Serialize)]
 pub struct Scan {
     pub(super) found: BTreeSet<Found>,
-    /// False when some of the software could not be looked for. What is missing is then unknown.
-    complete: bool,
+    /// What could not be looked for. Nothing is known about it.
+    missing: BTreeSet<Category>,
 }
 
-/// Other people can be logged in too. What they run is not the candidate's.
-fn same_user(process: &Process, own: &Process) -> bool {
+/// Other people can be logged in too. What they run is not the candidate's. On Windows, an app that
+/// the candidate starts as another user still runs in their own session.
+fn same_person(process: &Process, own: &Process) -> bool {
     if cfg!(windows) {
-        process.session_id() == own.session_id()
+        own.session_id().is_some() && process.session_id() == own.session_id()
     } else {
-        process.user_id() == own.user_id()
+        own.user_id().is_some() && process.user_id() == own.user_id()
     }
 }
 
@@ -351,7 +356,7 @@ fn same_user(process: &Process, own: &Process) -> bool {
 fn scan(policy: &Policy) -> Result<Scan, ()> {
     static SYSTEM: Mutex<Option<System>> = Mutex::new(None);
     let watches = |category| policy.watch.contains(&category);
-    let (mut found, mut complete) = (BTreeSet::new(), true);
+    let (mut found, mut missing) = (BTreeSet::new(), BTreeSet::new());
     let mut add = |category, app: &str| {
         found.insert(Found {
             category,
@@ -369,14 +374,15 @@ fn scan(policy: &Policy) -> Result<Scan, ()> {
         true,
         ProcessRefreshKind::nothing()
             .without_tasks()
-            .with_exe(UpdateKind::OnlyIfNotSet)
+            // On Linux a process can become another program.
+            .with_exe(UpdateKind::Always)
             .with_user(UpdateKind::OnlyIfNotSet),
     );
     let own = system
         .process(Pid::from_u32(std::process::id()))
         .ok_or(())?;
     for process in system.processes().values() {
-        if !same_user(process, own) {
+        if !same_person(process, own) {
             continue;
         }
         let name = executable(process);
@@ -395,7 +401,11 @@ fn scan(policy: &Policy) -> Result<Scan, ()> {
             .map_or_else(|| "Unknown".into(), executable)
     };
     if watches(Category::HiddenWindow) {
-        for pid in session::hidden_windows() {
+        let hidden = session::hidden_windows();
+        if hidden.is_none() {
+            missing.insert(Category::HiddenWindow);
+        }
+        for pid in hidden.unwrap_or_default() {
             add(Category::HiddenWindow, &name_of(pid));
         }
     }
@@ -403,28 +413,42 @@ fn scan(policy: &Policy) -> Result<Scan, ()> {
         let windows = xcap::Window::all();
         if let Err(err) = &windows {
             tracing::warn!(target: "proctoring", %err, "could not list windows");
+            missing.insert(Meeting);
         }
-        complete = windows.is_ok();
         for window in windows.unwrap_or_default() {
-            if let (Ok(pid), Ok(title)) = (window.pid(), window.title())
-                && let Some(app) = browser_call(&name_of(pid), &title)
+            let Ok(title) = window.title() else { continue };
+            // Sandboxed browsers on Linux give no process ID, or one that means nothing here.
+            let names = [
+                window.app_name().ok().map(|name| name.to_lowercase()),
+                window.pid().ok().map(name_of),
+            ];
+            for app in names
+                .iter()
+                .flatten()
+                .filter_map(|name| browser_call(name, &title))
             {
                 add(Meeting, app);
             }
         }
     }
-    if watches(Category::VirtualMachine)
-        && let Some(machine) = virtual_machine(
-            &Product::vendor_name().unwrap_or_default(),
-            &Product::name().unwrap_or_default(),
-        )
-    {
-        add(Category::VirtualMachine, &machine);
+    if watches(Category::VirtualMachine) {
+        match (Product::vendor_name(), Product::name()) {
+            (Err(_), Err(_)) => {
+                missing.insert(Category::VirtualMachine);
+            }
+            (vendor, product) => {
+                if let Some(machine) =
+                    virtual_machine(&vendor.unwrap_or_default(), &product.unwrap_or_default())
+                {
+                    add(Category::VirtualMachine, &machine);
+                }
+            }
+        }
     }
     if watches(Category::RemoteSession) && session::remote() {
         add(Category::RemoteSession, "Remote desktop session");
     }
-    Ok(Scan { found, complete })
+    Ok(Scan { found, missing })
 }
 
 pub(super) async fn running(policy: Policy) -> Result<Scan, ()> {
@@ -533,7 +557,7 @@ mod tests {
         };
         assert!(policy.valid());
         let scan = scan(&policy).unwrap();
-        assert!(scan.complete);
+        assert!(scan.missing.is_empty());
         let found: Vec<_> = scan.found.into_iter().collect();
         assert_eq!(
             found,
