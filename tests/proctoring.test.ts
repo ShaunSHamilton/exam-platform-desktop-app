@@ -106,6 +106,7 @@ test("what was only suspected does not survive a camera that stops", () => {
 test("more than one face is reported once until the candidate is alone again", () => {
   const passing = [...repeated(1, 1), 2, 2, ...repeated(1, 2)];
   expect(watchFaces(passing)).toEqual([]);
+  expect(watchFaces([2, 1, 1, 2, 1, 1, 2])).toEqual([]);
   const visit = [2, 2, 1, 2, 3, ...repeated(2, 3), ...repeated(1, 2), ...repeated(2, 3)];
   expect(watchFaces(visit)).toEqual([[1.5, { kind: "MultipleFaces", count: 2 }]]);
   const twice = [...repeated(3, 3), ...repeated(1, 6), ...repeated(2, 3)];
@@ -168,13 +169,25 @@ test("a virtual camera is replaced by the first real one that works", async () =
   };
   Object.defineProperty(navigator, "mediaDevices", { value: media, configurable: true });
   const found: string[] = [];
-  const label = async (mode?: "Detect" | "Block") =>
-    (await openCamera(mode, (name) => void found.push(name))).getVideoTracks()[0]!.label;
+  const label = async (mode?: "Detect" | "Block", signal = new AbortController().signal) =>
+    (await openCamera(mode, signal, (name) => void found.push(name))).getVideoTracks()[0]!.label;
   try {
     expect([await label(), await label("Detect")]).toEqual(Array(2).fill("OBS Virtual Camera"));
     expect([found, stopped]).toEqual([["OBS Virtual Camera"], []]);
     expect(await label("Block")).toBe("Webcam");
     expect(stopped).toEqual(["ManyCam", "OBS Virtual Camera"]);
+    // A camera test that is closed halfway leaves no camera on.
+    const { enumerateDevices } = media;
+    const controller = new AbortController();
+    media.enumerateDevices = async () => {
+      stopped.length = 0;
+      controller.abort();
+      expect(stopped).toEqual(["OBS Virtual Camera"]);
+      return devices;
+    };
+    await expect(label("Block", controller.signal)).rejects.toThrow();
+    expect(stopped).not.toContain("Webcam");
+    media.enumerateDevices = enumerateDevices;
     devices.pop();
     await expect(label("Block")).rejects.toThrow("Virtual cameras are not allowed");
   } finally {
@@ -184,7 +197,7 @@ test("a virtual camera is replaced by the first real one that works", async () =
 
 test("virtual cameras are recognized by name, and phones and webcams are not", () => {
   const virtual = ["OBS Virtual Camera", "ManyCam Virtual Webcam", "Dummy video device (0x0000)"];
-  const real = ["Integrated Camera (13d3:5463)", "HD Pro Webcam C920", "iPhone Camera", "DroidCam"];
+  const real = ["Integrated Camera (13d3:5463)", "USB UVCam", "UVCamera", "DroidCam"];
   expect(virtual.map(isVirtualCamera)).toEqual([true, true, true]);
   expect(real.map(isVirtualCamera)).toEqual([false, false, false, false]);
 });

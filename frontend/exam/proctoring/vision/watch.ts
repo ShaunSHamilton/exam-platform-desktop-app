@@ -61,13 +61,14 @@ export class FaceWatch {
   }
 
   private company(faces: number, now: number): FaceSignal[] {
+    const alone = this.aloneSince === undefined ? 0 : now - this.aloneSince;
+    if (alone >= (this.several ? aloneMs : gapMs)) {
+      this.several = false;
+      this.severalSince = undefined;
+      this.most = 0;
+    }
     if (faces < 2) {
       this.aloneSince ??= now;
-      if (now - this.aloneSince >= (this.several ? aloneMs : gapMs)) {
-        this.several = false;
-        this.severalSince = undefined;
-        this.most = 0;
-      }
       return [];
     }
     this.aloneSince = undefined;
@@ -103,7 +104,7 @@ export class PictureWatch {
 }
 
 const virtual =
-  /virtual|obs[- ]?cam|manycam|snap camera|vcam|splitcam|camtwist|webcammax|altercam|youcam|dummy video|v4l2 ?loopback|unity video capture/i;
+  /virtual|obs[- ]?cam|manycam|snap camera|\bvcam|splitcam|camtwist|webcammax|altercam|youcam|dummy video|v4l2 ?loopback|unity video capture/i;
 
 /** Software that can play any video as if it were a camera. Phones used as a camera are fine. */
 export const isVirtualCamera = (name: string) => virtual.test(name);

@@ -34,26 +34,42 @@ const onlyVirtual = new Error("Virtual cameras are not allowed. Connect another 
 /** Opens the default camera, or the first real one that works if that is only software. */
 export async function openCamera(
   virtual: CameraSettings["virtual"],
+  signal: AbortSignal,
   onVirtual: (name: string) => void,
 ) {
-  const stream = await open();
-  const name = stream.getVideoTracks()[0]!.label;
-  if (!virtual || !isVirtualCamera(name)) return stream;
-  onVirtual(name);
-  if (virtual === "Detect") return stream;
+  const streams: MediaStream[] = [];
+  const closeAll = () => streams.forEach(close);
+  /** Closes at once what opens after the camera is no longer wanted. */
+  async function next(deviceId?: string) {
+    signal.throwIfAborted();
+    const stream = await open(deviceId);
+    streams.push(stream);
+    if (signal.aborted) closeAll();
+    signal.throwIfAborted();
+    return stream;
+  }
+  signal.addEventListener("abort", closeAll);
   try {
+    const stream = await next();
+    const name = stream.getVideoTracks()[0]!.label;
+    if (!virtual || !isVirtualCamera(name)) return stream;
+    onVirtual(name);
+    if (virtual === "Detect") return stream;
     // Names can only be read while a camera is open.
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    for (const { kind, label, deviceId } of devices) {
+    for (const { kind, label, deviceId } of await navigator.mediaDevices.enumerateDevices()) {
       if (kind !== "videoinput" || !deviceId || !label || isVirtualCamera(label)) continue;
-      const real = await open(deviceId).catch(() => undefined);
-      if (real && !isVirtualCamera(real.getVideoTracks()[0]!.label)) return real;
+      const real = await next(deviceId).catch(() => undefined);
+      if (real && !isVirtualCamera(real.getVideoTracks()[0]!.label)) {
+        close(stream);
+        return real;
+      }
       close(real);
     }
-  } finally {
-    close(stream);
+    throw onlyVirtual;
+  } catch (error) {
+    closeAll();
+    throw error;
   }
-  throw onlyVirtual;
 }
 
 function describe({ faces, problem }: Sample) {
@@ -106,11 +122,9 @@ export function Camera({
     async function start() {
       setError("");
       setStatus("Starting camera…");
-      stream = await openCamera(virtual, (name) => {
-        if (!signal.aborted)
-          signals([{ kind: "VirtualCamera", name, blocked: virtual === "Block" }]);
-      });
-      if (signal.aborted) return close(stream);
+      stream = await openCamera(virtual, signal, (name) =>
+        signals([{ kind: "VirtualCamera", name, blocked: virtual === "Block" }]),
+      );
       const track = stream.getVideoTracks()[0]!;
       track.addEventListener("ended", () => fail("Camera disconnected."), { signal });
       player.srcObject = stream;
