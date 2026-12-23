@@ -5,7 +5,8 @@ const quietMs = 100;
 export class FocusWatch {
   private current?: boolean;
   private reported?: boolean;
-  private quiet?: ReturnType<typeof setTimeout>;
+  private quiet = false;
+  private stopped = false;
   private stopRepeating?: () => void;
 
   constructor(
@@ -27,13 +28,13 @@ export class FocusWatch {
   }
 
   stop() {
-    clearTimeout(this.quiet);
+    this.stopped = true;
     this.stopRepeating?.();
   }
 
   private settle() {
-    this.quiet = undefined;
-    if (this.current === undefined || this.current === this.reported) return;
+    this.quiet = false;
+    if (this.stopped || this.current === undefined || this.current === this.reported) return;
     this.reported = this.current;
     this.report(this.current);
     this.stopRepeating?.();
@@ -41,6 +42,7 @@ export class FocusWatch {
     if (!this.current && awaySeconds) {
       this.stopRepeating = repeat(this.wait, () => awaySeconds * 1000, this.stillAway);
     }
-    this.quiet = setTimeout(() => this.settle(), quietMs);
+    this.quiet = true;
+    void this.wait(quietMs).then(() => this.settle());
   }
 }

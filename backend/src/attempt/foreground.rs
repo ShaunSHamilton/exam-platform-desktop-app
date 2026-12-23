@@ -67,18 +67,21 @@ impl Switches {
         }
     }
 
-    pub async fn observe(&self, at: u64) -> Switch {
-        self.cell(at).get_or_init(observe).await.clone()
+    /// Every report of one focus change must pass the same `named`, which comes from the policy.
+    pub async fn observe(&self, at: u64, named: bool) -> Switch {
+        self.cell(at).get_or_init(|| observe(named)).await.clone()
     }
 }
 
-async fn observe() -> Switch {
+async fn observe(named: bool) -> Switch {
     let shown = settle().await;
     let app = match shown {
-        Foreground::Other(window) => tauri::async_runtime::spawn_blocking(move || app_name(window))
-            .await
-            .ok()
-            .flatten(),
+        Foreground::Other(window) if named => {
+            tauri::async_runtime::spawn_blocking(move || app_name(window))
+                .await
+                .ok()
+                .flatten()
+        }
         _ => None,
     };
     Switch { shown, app }
@@ -156,7 +159,7 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{Foreground, Monitor};
+    use super::{Foreground, Monitor, lookup_point, scale};
 
     pub fn current() -> Foreground {
         let Ok(windows) = xcap::Window::all() else {
@@ -181,12 +184,32 @@ mod platform {
         let window = super::window(id)?;
         let x = window.x().ok()? + (window.width().ok()? / 2) as i32;
         let y = window.y().ok()? + (window.height().ok()? / 2) as i32;
+        let (x, y) = lookup_point(x, y, scale());
         Monitor::from_point(x, y).ok()
     }
 }
 
-use platform::current;
-pub(super) use platform::monitor;
+/// On X11, xcap reports windows in physical pixels but multiplies monitor lookups by the scale.
+#[cfg(target_os = "linux")]
+fn scale() -> f32 {
+    Monitor::all()
+        .ok()
+        .and_then(|all| all.first()?.scale_factor().ok())
+        .filter(|scale| *scale > 0.0)
+        .unwrap_or(1.0)
+}
+
+#[cfg(target_os = "macos")]
+fn scale() -> f32 {
+    1.0
+}
+
+#[cfg(any(not(windows), test))]
+fn lookup_point(x: i32, y: i32, scale: f32) -> (i32, i32) {
+    ((x as f32 / scale) as i32, (y as f32 / scale) as i32)
+}
+
+pub(super) use platform::{current, monitor};
 
 #[cfg(test)]
 mod tests {
@@ -220,6 +243,12 @@ mod tests {
             .map(|n| (n * 50, if n < 4 { other } else { Foreground::Exam }))
             .collect();
         assert_eq!(settles_after(&returned), Some(400));
+    }
+
+    #[test]
+    fn scaled_displays_are_looked_up_in_logical_pixels() {
+        assert_eq!(lookup_point(5760, 1080, 2.0), (2880, 540));
+        assert_eq!(lookup_point(-960, 540, 1.0), (-960, 540));
     }
 
     #[test]

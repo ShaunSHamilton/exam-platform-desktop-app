@@ -227,10 +227,11 @@ fn display(shown: Option<Foreground>) -> Option<xcap::Monitor> {
         .find(|m| single || m.is_primary().unwrap_or(false))
 }
 
+/// Returns `None` when the candidate came back before the window they opened could be captured.
 pub(super) async fn capture(
     size: Size,
     shown: Option<Foreground>,
-) -> Result<Screenshot, StatusCode> {
+) -> Result<Option<Screenshot>, StatusCode> {
     static CAPTURES: Semaphore = Semaphore::const_new(2);
     let permit = tokio::time::timeout(Duration::from_secs(5), CAPTURES.acquire())
         .await
@@ -239,7 +240,15 @@ pub(super) async fn capture(
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     let task = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        jpeg(display(shown)?.capture_image().ok()?, size)
+        // The wait for a permit can outlast the visit, or the candidate can move on again.
+        let shown = shown.map(|seen| match foreground::current() {
+            Foreground::Unknown => seen,
+            now => now,
+        });
+        if shown == Some(Foreground::Exam) {
+            return Some(None);
+        }
+        jpeg(display(shown)?.capture_image().ok()?, size).map(Some)
     });
     tokio::time::timeout(Duration::from_secs(5), task)
         .await

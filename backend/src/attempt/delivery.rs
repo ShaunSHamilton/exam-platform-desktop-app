@@ -248,10 +248,8 @@ async fn follow_focus(desktop: &Desktop, operation: &mut Operation) -> Option<Fo
         }
         policy.focused_app
     };
-    let switch = desktop.switches.observe(event.at()).await;
-    if named {
-        event.set_app(switch.app);
-    }
+    let switch = desktop.switches.observe(event.at(), named).await;
+    event.set_app(switch.app);
     Some(switch.shown)
 }
 
@@ -264,10 +262,6 @@ async fn deliver_inner(
 ) -> Result<Reply, u16> {
     let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
     let shown = follow_focus(&desktop, &mut operation).await;
-    // The candidate came back before the other window settled. There is nothing to show.
-    if shown == Some(Foreground::Exam) && matches!(operation, Operation::Screenshot { .. }) {
-        return Ok(Reply::Empty);
-    }
     let attempt = desktop.attempt.lock().await;
     let View::Exam { deadline, .. } = attempt.view else {
         return Err(StatusCode::UNAUTHORIZED.as_u16());
@@ -289,9 +283,12 @@ async fn deliver_inner(
     let submitting = matches!(expected, Expected::Submission);
     let submission_guard = submitting.then_some(attempt);
     let request = if let Expected::Screenshot(size) = expected {
-        let shot = proctoring::capture(size, shown)
+        let Some(shot) = proctoring::capture(size, shown)
             .await
-            .map_err(|status| status.as_u16())?;
+            .map_err(|status| status.as_u16())?
+        else {
+            return Ok(Reply::Empty);
+        };
         tracing::debug!(target: "proctoring", width = shot.width, height = shot.height, bytes = shot.bytes.len(), "captured JPEG");
         if let Some(captured) = captured {
             let _ = captured.send(());

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
@@ -228,10 +228,7 @@ test("timed screenshots vary around the configured interval", () => {
 });
 
 describe("window focus", () => {
-  afterEach(() => vi.useRealTimers());
-
   function watch(awaySeconds?: number) {
-    vi.useFakeTimers();
     const seen: (boolean | "still away")[] = [];
     const waits: { ms: number; done: () => void }[] = [];
     const focus = new FocusWatch(
@@ -240,35 +237,34 @@ describe("window focus", () => {
       (ms) => new Promise((done) => waits.push({ ms, done })),
       awaySeconds,
     );
-    const tick = async () => {
-      waits.pop()!.done();
-      await Promise.resolve();
-      await Promise.resolve();
+    const pass = async (ms: number) => {
+      const due = waits.filter((wait) => wait.ms === ms);
+      waits.splice(0, waits.length, ...waits.filter((wait) => wait.ms !== ms));
+      for (const { done } of due) done();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
     };
-    return { focus, seen, waits, tick };
+    return { focus, seen, pass, quiet: () => pass(100), away: () => pass(10_000) };
   }
 
-  test("changes are reported at once, and a flap on return only once", () => {
-    const { focus, seen } = watch();
+  test("changes are reported at once, and a flap on return only once", async () => {
+    const { focus, seen, quiet } = watch();
     focus.change(false);
     expect(seen).toEqual([false]);
-    vi.advanceTimersByTime(3000);
+    await quiet();
     for (const focused of [true, false, true]) focus.change(focused);
-    vi.advanceTimersByTime(3000);
+    await quiet();
     expect(seen).toEqual([false, true]);
-    focus.stop();
   });
 
-  test("a change that outlasts the quiet period is still reported", () => {
-    const { focus, seen } = watch();
+  test("a change that outlasts the quiet period is still reported", async () => {
+    const { focus, seen, quiet } = watch();
     focus.change(true);
     focus.change(false);
-    vi.advanceTimersByTime(100);
+    await quiet();
     expect(seen).toEqual([true, false]);
-    focus.stop();
   });
 
-  test("starting away from the exam is reported, unless a newer change arrived first", () => {
+  test("starting away from the exam is reported, unless a newer change arrived first", async () => {
     const away = watch();
     away.focus.begin(false);
     expect(away.seen).toEqual([false]);
@@ -279,27 +275,30 @@ describe("window focus", () => {
     const late = watch();
     late.focus.change(false);
     late.focus.begin(true);
-    vi.advanceTimersByTime(3000);
+    await late.quiet();
     expect(late.seen).toEqual([false]);
-    for (const { focus } of [away, present, late]) focus.stop();
   });
 
-  test("repeats while away and stops on return or when monitoring ends", async () => {
-    const { focus, seen, waits, tick } = watch(10);
+  test("repeats while away and stops on return", async () => {
+    const { focus, seen, quiet, away } = watch(10);
     focus.change(false);
-    expect(waits.map(({ ms }) => ms)).toEqual([10_000]);
-    await tick();
-    await tick();
+    await quiet();
+    await away();
+    await away();
     expect(seen).toEqual([false, "still away", "still away"]);
-    vi.advanceTimersByTime(100);
     focus.change(true);
-    await tick();
+    await away();
     expect(seen).toEqual([false, "still away", "still away", true]);
-    vi.advanceTimersByTime(100);
+  });
+
+  test("nothing is reported after monitoring ends", async () => {
+    const { focus, seen, quiet, away } = watch(10);
     focus.change(false);
+    focus.change(true);
     focus.stop();
-    await tick();
-    expect(seen).toEqual([false, "still away", "still away", true, false]);
+    await quiet();
+    await away();
+    expect(seen).toEqual([false]);
   });
 });
 
