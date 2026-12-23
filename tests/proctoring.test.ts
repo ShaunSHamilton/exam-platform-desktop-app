@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
+import { FocusWatch } from "../frontend/exam/proctoring/focus";
 import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
 import { jitter } from "../frontend/exam/proctoring/proctoring";
 import { Reports } from "../frontend/exam/proctoring/reports";
@@ -224,4 +225,87 @@ test("input that cannot be cancelled is not reported as blocked", () => {
 test("timed screenshots vary around the configured interval", () => {
   expect(jitter(60_000, 0)).toBe(45_000);
   expect(jitter(60_000, 1)).toBe(75_000);
+});
+
+describe("window focus", () => {
+  function watch(awaySeconds?: number) {
+    const seen: (boolean | "still away")[] = [];
+    const waits: { ms: number; done: () => void }[] = [];
+    const focus = new FocusWatch(
+      (focused) => seen.push(focused),
+      () => seen.push("still away"),
+      (ms) => new Promise((done) => waits.push({ ms, done })),
+      awaySeconds,
+    );
+    const pass = async (ms: number) => {
+      const due = waits.filter((wait) => wait.ms === ms);
+      waits.splice(0, waits.length, ...waits.filter((wait) => wait.ms !== ms));
+      for (const { done } of due) done();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    };
+    return { focus, seen, pass, quiet: () => pass(100), away: () => pass(10_000) };
+  }
+
+  test("changes are reported at once, and a flap on return only once", async () => {
+    const { focus, seen, quiet } = watch();
+    focus.change(false);
+    expect(seen).toEqual([false]);
+    await quiet();
+    for (const focused of [true, false, true]) focus.change(focused);
+    await quiet();
+    expect(seen).toEqual([false, true]);
+  });
+
+  test("a change that outlasts the quiet period is still reported", async () => {
+    const { focus, seen, quiet } = watch();
+    focus.change(true);
+    focus.change(false);
+    await quiet();
+    expect(seen).toEqual([true, false]);
+  });
+
+  test("starting away from the exam is reported, unless a newer change arrived first", async () => {
+    const away = watch();
+    away.focus.begin(false);
+    expect(away.seen).toEqual([false]);
+    const present = watch();
+    present.focus.begin(true);
+    present.focus.change(true);
+    expect(present.seen).toEqual([]);
+    const late = watch();
+    late.focus.change(false);
+    late.focus.begin(true);
+    await late.quiet();
+    expect(late.seen).toEqual([false]);
+  });
+
+  test("repeats while away and stops on return", async () => {
+    const { focus, seen, quiet, away } = watch(10);
+    focus.change(false);
+    await quiet();
+    await away();
+    await away();
+    expect(seen).toEqual([false, "still away", "still away"]);
+    focus.change(true);
+    await away();
+    expect(seen).toEqual([false, "still away", "still away", true]);
+  });
+
+  test("nothing is reported after monitoring ends", async () => {
+    const { focus, seen, quiet, away } = watch(10);
+    focus.change(false);
+    focus.change(true);
+    focus.stop();
+    await quiet();
+    await away();
+    expect(seen).toEqual([false]);
+  });
+});
+
+test("repeat captures while away send a screenshot without another event", async () => {
+  const { api, requests } = recorder();
+  const reports = new Reports(api, { events: ["WindowFocus"], screenshots }, () => {});
+  reports.signal("a", focus, true);
+  await reports.submit();
+  expect(requests.map(({ kind }) => kind)).toEqual(["screenshot", "submit"]);
 });

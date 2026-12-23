@@ -17,9 +17,11 @@ export type Proctoring = {
     maxWidth: number;
     maxHeight: number;
     intervalSeconds?: number;
+    awaySeconds?: number;
   };
   monitors?: "Detect" | "AllowDisable";
   restrictedInput?: "Detect" | "Block";
+  focusedApp?: boolean;
 };
 
 export type Section = { title: string; ids: string[] };

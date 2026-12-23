@@ -19,6 +19,7 @@
         "title": "Exam Platform (dev)",
         "label": "main",
         "maximized": true,
+        "backgroundThrottling": "disabled",
         "contentProtected": false
       }
     ]

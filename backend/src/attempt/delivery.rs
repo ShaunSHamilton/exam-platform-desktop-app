@@ -8,6 +8,7 @@ use tracing::Instrument;
 
 use super::{
     Attempt, Desktop, View,
+    foreground::Foreground,
     proctoring::{self, Event, Policy, Size},
 };
 
@@ -191,6 +192,12 @@ async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, Stat
     }
 }
 
+/// Webview timers slow to once a minute while the exam window is hidden. Native timers do not.
+#[tauri::command]
+pub async fn wait(ms: u32) {
+    tokio::time::sleep(Duration::from_millis(ms.into())).await;
+}
+
 #[tauri::command]
 pub async fn deliver(
     app: AppHandle,
@@ -222,14 +229,39 @@ pub async fn deliver(
     .await
 }
 
+async fn follow_focus(desktop: &Desktop, operation: &mut Operation) -> Option<Foreground> {
+    let (event, screenshot) = match operation {
+        Operation::Event { event } => (event, false),
+        Operation::Screenshot { event } => (event, true),
+        _ => return None,
+    };
+    let named = {
+        let attempt = desktop.attempt.lock().await;
+        let policy = &attempt.proctoring;
+        let wanted = if screenshot {
+            policy.screenshot(event).is_some()
+        } else {
+            policy.focused_app && policy.reports(event)
+        };
+        if !event.lost_focus() || !wanted {
+            return None;
+        }
+        policy.focused_app
+    };
+    let switch = desktop.switches.observe(event.at(), named).await;
+    event.set_app(switch.app);
+    Some(switch.shown)
+}
+
 async fn deliver_inner(
     app: AppHandle,
     desktop: State<'_, Desktop>,
     webview: Webview,
-    operation: Operation,
+    mut operation: Operation,
     captured: Option<JavaScriptChannelId>,
 ) -> Result<Reply, u16> {
     let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
+    let shown = follow_focus(&desktop, &mut operation).await;
     let attempt = desktop.attempt.lock().await;
     let View::Exam { deadline, .. } = attempt.view else {
         return Err(StatusCode::UNAUTHORIZED.as_u16());
@@ -251,9 +283,12 @@ async fn deliver_inner(
     let submitting = matches!(expected, Expected::Submission);
     let submission_guard = submitting.then_some(attempt);
     let request = if let Expected::Screenshot(size) = expected {
-        let shot = proctoring::capture(size)
+        let Some(shot) = proctoring::capture(size, shown)
             .await
-            .map_err(|status| status.as_u16())?;
+            .map_err(|status| status.as_u16())?
+        else {
+            return Ok(Reply::Empty);
+        };
         tracing::debug!(target: "proctoring", width = shot.width, height = shot.height, bytes = shot.bytes.len(), "captured JPEG");
         if let Some(captured) = captured {
             let _ = captured.send(());

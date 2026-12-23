@@ -48,6 +48,7 @@ fn main() -> ExitCode {
             attempt::view,
             attempt::start,
             attempt::delivery::deliver,
+            attempt::delivery::wait,
             attempt::displays::display_settings,
             #[cfg(windows)]
             attempt::displays::disable_display,

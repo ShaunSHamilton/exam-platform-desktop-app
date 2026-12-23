@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use super::foreground::{self, Foreground};
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(super) enum Trigger {
     WindowFocus,
@@ -30,12 +32,23 @@ enum Input {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all_fields = "camelCase")]
 enum Details {
-    WindowFocus { focused: bool },
-    QuestionNavigation { to_question_id: String },
+    WindowFocus {
+        focused: bool,
+        #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    QuestionNavigation {
+        to_question_id: String,
+    },
     QuestionSubmission,
     FaceLost,
-    WindowState { minimized: bool },
-    RestrictedInput { input: Input, blocked: bool },
+    WindowState {
+        minimized: bool,
+    },
+    RestrictedInput {
+        input: Input,
+        blocked: bool,
+    },
     Interval,
 }
 
@@ -49,6 +62,20 @@ pub struct Event {
 }
 
 impl Event {
+    pub(super) fn at(&self) -> u64 {
+        self.at
+    }
+
+    pub(super) fn lost_focus(&self) -> bool {
+        matches!(self.details, Details::WindowFocus { focused: false, .. })
+    }
+
+    pub(super) fn set_app(&mut self, name: Option<String>) {
+        if let Details::WindowFocus { app, .. } = &mut self.details {
+            *app = name;
+        }
+    }
+
     pub(super) fn trigger(&self) -> Trigger {
         match self.details {
             Details::WindowFocus { .. } => Trigger::WindowFocus,
@@ -75,6 +102,8 @@ struct Screenshots {
     triggers: Vec<Trigger>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     interval_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    away_seconds: Option<u32>,
     #[serde(flatten)]
     size: Size,
 }
@@ -103,6 +132,8 @@ pub struct Policy {
     monitors: Option<MonitorMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     restricted_input: Option<InputMode>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) focused_app: bool,
 }
 
 impl Policy {
@@ -122,7 +153,10 @@ impl Policy {
                 || !(1..=3840).contains(&shots.size.max_height)
                 || shots
                     .interval_seconds
-                    .is_some_and(|seconds| !(30..=3600).contains(&seconds)))
+                    .is_some_and(|seconds| !(30..=3600).contains(&seconds))
+                || shots
+                    .away_seconds
+                    .is_some_and(|seconds| !(5..=600).contains(&seconds)))
         {
             return Err(StatusCode::BAD_GATEWAY);
         }
@@ -180,18 +214,41 @@ fn jpeg(frame: RgbaImage, size: Size) -> Option<Screenshot> {
     })
 }
 
-pub(super) async fn capture(size: Size) -> Result<Screenshot, StatusCode> {
+fn display(shown: Option<Foreground>) -> Option<xcap::Monitor> {
+    if let Some(Foreground::Other(window)) = shown
+        && let Some(monitor) = foreground::monitor(window)
+    {
+        return Some(monitor);
+    }
+    let displays = xcap::Monitor::all().ok()?;
+    let single = displays.len() == 1;
+    displays
+        .into_iter()
+        .find(|m| single || m.is_primary().unwrap_or(false))
+}
+
+/// Returns `None` when the candidate came back before the window they opened could be captured.
+pub(super) async fn capture(
+    size: Size,
+    shown: Option<Foreground>,
+) -> Result<Option<Screenshot>, StatusCode> {
     static CAPTURES: Semaphore = Semaphore::const_new(2);
-    let permit = CAPTURES
-        .try_acquire()
-        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let permit = tokio::time::timeout(Duration::from_secs(5), CAPTURES.acquire())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     let task = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        let displays = xcap::Monitor::all().ok()?;
-        let primary = displays
-            .iter()
-            .find(|m| displays.len() == 1 || m.is_primary().unwrap_or(false))?;
-        jpeg(primary.capture_image().ok()?, size)
+        // The wait for a permit can outlast the visit, or the candidate can move on again.
+        let shown = shown.map(|seen| match foreground::current() {
+            Foreground::Unknown => seen,
+            now => now,
+        });
+        if shown == Some(Foreground::Exam) {
+            return Some(None);
+        }
+        jpeg(display(shown)?.capture_image().ok()?, size).map(Some)
     });
     tokio::time::timeout(Duration::from_secs(5), task)
         .await
@@ -238,11 +295,25 @@ mod tests {
 
     #[test]
     fn rejects_intervals_that_would_flood_or_never_fire() {
-        for (seconds, valid) in [(29, false), (30, true), (3600, true), (3601, false)] {
-            let paper = json!({"proctoring":{"screenshots":{
-                "maxWidth":640,"maxHeight":360,"triggers":["Interval"],"intervalSeconds":seconds
+        for (field, seconds, valid) in [
+            ("intervalSeconds", 29, false),
+            ("intervalSeconds", 30, true),
+            ("intervalSeconds", 3600, true),
+            ("intervalSeconds", 3601, false),
+            ("awaySeconds", 4, false),
+            ("awaySeconds", 5, true),
+            ("awaySeconds", 600, true),
+            ("awaySeconds", 601, false),
+        ] {
+            let mut paper = json!({"proctoring":{"screenshots":{
+                "maxWidth":640,"maxHeight":360,"triggers":["Interval"]
             }}});
-            assert_eq!(Policy::from_paper(&paper).is_ok(), valid);
+            paper["proctoring"]["screenshots"][field] = seconds.into();
+            assert_eq!(
+                Policy::from_paper(&paper).is_ok(),
+                valid,
+                "{field} {seconds}"
+            );
         }
     }
 }
