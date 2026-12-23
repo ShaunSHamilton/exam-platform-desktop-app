@@ -180,10 +180,20 @@ fn entered_code(input: &str) -> Option<String> {
     valid_code(&code).then_some(code)
 }
 
+/// Lets the exam API refuse versions that ignore the monitoring settings of an exam.
+fn user_agent() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        "exam-platform-desktop-app/{version} ({})",
+        std::env::consts::OS
+    )
+}
+
 impl Desktop {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let api = Url::parse(env!("EXAMS_API_URL"))?.join("/api/v1/desktop")?;
         let client = Client::builder()
+            .user_agent(user_agent())
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))
             .build()?;
