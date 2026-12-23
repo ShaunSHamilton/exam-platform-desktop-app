@@ -160,6 +160,13 @@ dialog header button:hover,
 .proctor-notice li + li {
   margin-top: 0.75rem;
 }
+.proctor-notice .proctor-items {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+.proctor-notice .proctor-items li {
+  margin-top: 0;
+}
 
 .launch-code {
   display: grid;

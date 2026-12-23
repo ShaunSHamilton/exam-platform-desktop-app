@@ -23,7 +23,7 @@ const labels: Record<ProctorSignal["kind"], string> = {
   VirtualCamera: "the name of a virtual camera",
   GazeAway: "looking away from the screen for long or often, and to which side",
   GazeReturned: "looking back at the screen",
-  Noise: "the time when there are voices or loud sounds near you, not the sound",
+  Noise: "voices or loud sounds near you (only when, not the sound)",
   NoiseEnded: "how long such sounds last",
   WindowState: "minimizing or restoring the exam window",
   RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
@@ -42,8 +42,22 @@ function moments(config: Proctoring) {
     .filter((trigger) => takesScreenshot(config, trigger))
     .map((trigger) =>
       trigger === "Interval" ? `a timer, about every ${seconds} seconds` : labels[trigger],
-    )
-    .join("; ");
+    );
+}
+
+/** Ends a sentence with a few items, or shows many as a list that is easier to read. */
+function Items({ items }: { items: string[] }) {
+  if (items.length <= 3) return <> {items.join("; ")}.</>;
+  return (
+    <>
+      :
+      <ul className="proctor-items">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </>
+  );
 }
 
 export function jitter(ms: number, random = Math.random()) {
@@ -74,13 +88,17 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
       <p>The timer and monitoring begin when you start the exam.</p>
       <ul>
         {events.length > 0 && (
-          <li>The exam service receives {events.map((kind) => labels[kind]).join("; ")}.</li>
+          <li>
+            The exam service receives
+            <Items items={events.map((kind) => labels[kind])} />
+          </li>
         )}
         {screenshots && (
           <li>
             The exam service receives screenshots of{" "}
             {config.screenshots?.allDisplays ? "all your displays" : "your entire primary display"}{" "}
-            on {moments(config)}.{" "}
+            on
+            <Items items={moments(config)} />{" "}
             {takesScreenshot(config, "WindowFocus") && (
               <>
                 If you switch to another window, the screenshot shows{" "}
