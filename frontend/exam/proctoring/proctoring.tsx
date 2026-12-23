@@ -5,6 +5,7 @@ import { Camera } from "./camera";
 import { Displays } from "./displays";
 import { FocusWatch } from "./focus";
 import { watchInput } from "./input";
+import { nativeWait, repeat } from "./wait";
 import { Reports, sendsEvent, takesScreenshot, watches } from "./reports";
 
 const labels: Record<ProctorSignal["kind"], string> = {
@@ -61,7 +62,8 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
             {moments(config)}.{" "}
             {takesScreenshot(config, "WindowFocus") && (
               <>
-                If you switch to another window, the screenshot shows the display that window is on
+                If you switch to another window, the screenshot shows the entire display that window
+                is on
                 {config.screenshots?.awaySeconds
                   ? ` and repeats every ${config.screenshots.awaySeconds} seconds until you return`
                   : ""}
@@ -115,11 +117,18 @@ export function ProctoringControls({
     const focus = new FocusWatch(
       (focused) => void onFocus(focused),
       () => void onFocus(false, true),
+      nativeWait,
       awaySeconds,
     );
-    const listener = getCurrentWindow()
+    const appWindow = getCurrentWindow();
+    const listener = appWindow
       .onFocusChanged(({ payload }) => {
         if (!stopped) focus.change(payload);
+      })
+      .then(async (off) => {
+        const focused = await appWindow.isFocused().catch(() => true);
+        if (!stopped) focus.begin(focused);
+        return off;
       })
       .catch(() => {
         if (!stopped) setWindowError(true);
@@ -173,18 +182,11 @@ export function ProctoringControls({
   const onInterval = useEffectEvent(() => reports.signal(questionId, { kind: "Interval" }));
   useEffect(() => {
     if (!interval) return;
-    let timer: number;
-    const schedule = () => {
-      timer = window.setTimeout(
-        () => {
-          void onInterval();
-          schedule();
-        },
-        jitter(interval * 1000),
-      );
-    };
-    schedule();
-    return () => clearTimeout(timer);
+    return repeat(
+      nativeWait,
+      () => jitter(interval * 1000),
+      () => void onInterval(),
+    );
   }, [interval]);
 
   return (

@@ -109,6 +109,7 @@ pub struct Desktop {
     api: Url,
     client: Client,
     attempt: Mutex<Attempt>,
+    switches: foreground::Switches,
 }
 
 fn launch_code(url: &Url, api: &Url) -> Option<String> {
@@ -152,6 +153,7 @@ impl Desktop {
             api,
             client,
             attempt: Mutex::default(),
+            switches: foreground::Switches::default(),
         })
     }
 

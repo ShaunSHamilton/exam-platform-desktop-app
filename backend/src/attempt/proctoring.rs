@@ -62,6 +62,10 @@ pub struct Event {
 }
 
 impl Event {
+    pub(super) fn at(&self) -> u64 {
+        self.at
+    }
+
     pub(super) fn lost_focus(&self) -> bool {
         matches!(self.details, Details::WindowFocus { focused: false, .. })
     }

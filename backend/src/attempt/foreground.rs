@@ -1,10 +1,14 @@
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
+use tokio::sync::OnceCell;
 use xcap::Monitor;
 
 const POLL: Duration = Duration::from_millis(50);
-const MIN_WAIT: Duration = Duration::from_millis(500);
-const STABLE: Duration = Duration::from_millis(250);
+const MIN_WAIT: Duration = Duration::from_millis(350);
+const STABLE: Duration = Duration::from_millis(200);
 const MAX_WAIT: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,7 +46,45 @@ impl Settling {
     }
 }
 
-pub(super) async fn settle() -> Foreground {
+#[derive(Clone)]
+pub(super) struct Switch {
+    pub shown: Foreground,
+    pub app: Option<String>,
+}
+
+type Observation = (u64, Arc<OnceCell<Switch>>);
+
+/// Shares one observation between the event and the screenshot of the same focus change.
+#[derive(Default)]
+pub(super) struct Switches(Mutex<Option<Observation>>);
+
+impl Switches {
+    fn cell(&self, at: u64) -> Arc<OnceCell<Switch>> {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*last {
+            Some((seen, cell)) if *seen == at => cell.clone(),
+            _ => last.insert((at, Arc::default())).1.clone(),
+        }
+    }
+
+    pub async fn observe(&self, at: u64) -> Switch {
+        self.cell(at).get_or_init(observe).await.clone()
+    }
+}
+
+async fn observe() -> Switch {
+    let shown = settle().await;
+    let app = match shown {
+        Foreground::Other(window) => tauri::async_runtime::spawn_blocking(move || app_name(window))
+            .await
+            .ok()
+            .flatten(),
+        _ => None,
+    };
+    Switch { shown, app }
+}
+
+async fn settle() -> Foreground {
     let mut settling = Settling::new(Instant::now());
     loop {
         tokio::time::sleep(POLL).await;
@@ -62,7 +104,7 @@ fn window(id: u32) -> Option<xcap::Window> {
         .find(|window| window.id().is_ok_and(|found| found == id))
 }
 
-pub(super) fn app_name(id: u32) -> Option<String> {
+fn app_name(id: u32) -> Option<String> {
     let name = window(id)?.app_name().ok()?;
     let name: String = name.trim().chars().take(100).collect();
     (!name.is_empty()).then_some(name)
@@ -163,16 +205,28 @@ mod tests {
     fn waits_for_the_new_window_to_appear_and_stay() {
         let other = Foreground::Other(1);
         let steady: Vec<_> = (1..40).map(|n| (n * 50, other)).collect();
-        assert_eq!(settles_after(&steady), Some(500));
+        assert_eq!(settles_after(&steady), Some(350));
         let late: Vec<_> = (1..40)
             .map(|n| (n * 50, if n < 10 { Foreground::Unknown } else { other }))
             .collect();
-        assert_eq!(settles_after(&late), Some(750));
+        assert_eq!(settles_after(&late), Some(700));
         let changing: Vec<_> = (1..40)
             .map(|n| (n * 50, Foreground::Other(n as u32)))
             .collect();
         assert_eq!(settles_after(&changing), Some(1500));
         let hidden: Vec<_> = (1..40).map(|n| (n * 50, Foreground::Unknown)).collect();
         assert_eq!(settles_after(&hidden), Some(1500));
+        let returned: Vec<_> = (1..40)
+            .map(|n| (n * 50, if n < 4 { other } else { Foreground::Exam }))
+            .collect();
+        assert_eq!(settles_after(&returned), Some(400));
+    }
+
+    #[test]
+    fn reports_of_one_focus_change_share_an_observation() {
+        let switches = Switches::default();
+        let first = switches.cell(1);
+        assert!(Arc::ptr_eq(&first, &switches.cell(1)));
+        assert!(!Arc::ptr_eq(&first, &switches.cell(2)));
     }
 }

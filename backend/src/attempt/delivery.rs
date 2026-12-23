@@ -8,7 +8,7 @@ use tracing::Instrument;
 
 use super::{
     Attempt, Desktop, View,
-    foreground::{self, Foreground},
+    foreground::Foreground,
     proctoring::{self, Event, Policy, Size},
 };
 
@@ -192,6 +192,12 @@ async fn send(request: RequestBuilder, expected: Expected) -> Result<Reply, Stat
     }
 }
 
+/// Webview timers slow to once a minute while the exam window is hidden. Native timers do not.
+#[tauri::command]
+pub async fn wait(ms: u32) {
+    tokio::time::sleep(Duration::from_millis(ms.into())).await;
+}
+
 #[tauri::command]
 pub async fn deliver(
     app: AppHandle,
@@ -242,12 +248,11 @@ async fn follow_focus(desktop: &Desktop, operation: &mut Operation) -> Option<Fo
         }
         policy.focused_app
     };
-    let shown = foreground::settle().await;
-    if named && let Foreground::Other(window) = shown {
-        let name = tauri::async_runtime::spawn_blocking(move || foreground::app_name(window)).await;
-        event.set_app(name.ok().flatten());
+    let switch = desktop.switches.observe(event.at()).await;
+    if named {
+        event.set_app(switch.app);
     }
-    Some(shown)
+    Some(switch.shown)
 }
 
 async fn deliver_inner(
@@ -259,6 +264,10 @@ async fn deliver_inner(
 ) -> Result<Reply, u16> {
     let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
     let shown = follow_focus(&desktop, &mut operation).await;
+    // The candidate came back before the other window settled. There is nothing to show.
+    if shown == Some(Foreground::Exam) && matches!(operation, Operation::Screenshot { .. }) {
+        return Ok(Reply::Empty);
+    }
     let attempt = desktop.attempt.lock().await;
     let View::Exam { deadline, .. } = attempt.view else {
         return Err(StatusCode::UNAUTHORIZED.as_u16());

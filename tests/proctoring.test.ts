@@ -233,12 +233,19 @@ describe("window focus", () => {
   function watch(awaySeconds?: number) {
     vi.useFakeTimers();
     const seen: (boolean | "still away")[] = [];
+    const waits: { ms: number; done: () => void }[] = [];
     const focus = new FocusWatch(
       (focused) => seen.push(focused),
       () => seen.push("still away"),
+      (ms) => new Promise((done) => waits.push({ ms, done })),
       awaySeconds,
     );
-    return { focus, seen };
+    const tick = async () => {
+      waits.pop()!.done();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    return { focus, seen, waits, tick };
   }
 
   test("changes are reported at once, and a flap on return only once", () => {
@@ -261,17 +268,37 @@ describe("window focus", () => {
     focus.stop();
   });
 
-  test("repeats while away and stops on return or when monitoring ends", () => {
-    const { focus, seen } = watch(10);
+  test("starting away from the exam is reported, unless a newer change arrived first", () => {
+    const away = watch();
+    away.focus.begin(false);
+    expect(away.seen).toEqual([false]);
+    const present = watch();
+    present.focus.begin(true);
+    present.focus.change(true);
+    expect(present.seen).toEqual([]);
+    const late = watch();
+    late.focus.change(false);
+    late.focus.begin(true);
+    vi.advanceTimersByTime(3000);
+    expect(late.seen).toEqual([false]);
+    for (const { focus } of [away, present, late]) focus.stop();
+  });
+
+  test("repeats while away and stops on return or when monitoring ends", async () => {
+    const { focus, seen, waits, tick } = watch(10);
     focus.change(false);
-    vi.advanceTimersByTime(25_000);
+    expect(waits.map(({ ms }) => ms)).toEqual([10_000]);
+    await tick();
+    await tick();
     expect(seen).toEqual([false, "still away", "still away"]);
+    vi.advanceTimersByTime(100);
     focus.change(true);
-    vi.advanceTimersByTime(25_000);
+    await tick();
     expect(seen).toEqual([false, "still away", "still away", true]);
+    vi.advanceTimersByTime(100);
     focus.change(false);
     focus.stop();
-    vi.advanceTimersByTime(25_000);
+    await tick();
     expect(seen).toEqual([false, "still away", "still away", true, false]);
   });
 });

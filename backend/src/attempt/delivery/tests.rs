@@ -196,12 +196,7 @@ fn the_switched_app_is_named_natively_and_never_by_the_page() {
     )
     .unwrap();
     assert!(event.lost_focus());
-    assert!(
-        serde_json::to_value(&event)
-            .unwrap()
-            .get("app")
-            .is_none()
-    );
+    assert!(serde_json::to_value(&event).unwrap().get("app").is_none());
     event.set_app(Some("Notepad".into()));
     assert_eq!(serde_json::to_value(&event).unwrap()["app"], "Notepad");
     let returned: Event = serde_json::from_value(
