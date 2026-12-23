@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Monitor, Proctoring, ProctorSignal } from "../model";
 import { watchFaces, type Sample } from "./face";
+import { GazeWatch } from "./vision/gaze";
 import { FaceWatch, isVirtualCamera } from "./vision/watch";
 import { nativeWait } from "./wait";
 
@@ -8,16 +9,19 @@ export type CameraSettings = {
   preview: boolean;
   faces: boolean;
   several: boolean;
+  gaze?: Proctoring["gaze"];
   virtual?: Proctoring["virtualCamera"];
 };
 
 export function cameraSettings(config: Proctoring): CameraSettings | undefined {
-  const faces = config.faceDetection === true || config.multipleFaces === true;
+  const faces =
+    config.faceDetection === true || config.multipleFaces === true || config.gaze !== undefined;
   if (config.webcam !== true && !faces) return;
   return {
     preview: config.webcam === true,
     faces,
     several: config.multipleFaces === true,
+    gaze: config.gaze,
     virtual: config.virtualCamera,
   };
 }
@@ -82,7 +86,7 @@ function describe({ faces, problem }: Sample) {
 }
 
 export function Camera({
-  settings: { preview, faces, several, virtual },
+  settings: { preview, faces, several, gaze, virtual },
   onSignal,
   onStatus,
 }: {
@@ -97,6 +101,17 @@ export function Camera({
   const [full, setFull] = useState(true);
   // Kept when the camera restarts, so that a face that comes back is still noticed.
   const [watch] = useState(() => new FaceWatch());
+  const awaySeconds = gaze?.awaySeconds;
+  const eyes = useMemo(
+    () => (awaySeconds ? new GazeWatch(awaySeconds * 1000) : undefined),
+    [awaySeconds],
+  );
+  useEffect(() => {
+    if (!eyes) return;
+    const type = () => eyes.typed(performance.now());
+    document.addEventListener("keydown", type, true);
+    return () => document.removeEventListener("keydown", type, true);
+  }, [eyes]);
   const signals = useEffectEvent((found: ProctorSignal[]) =>
     found.forEach((signal) => onSignal?.(signal)),
   );
@@ -142,15 +157,16 @@ export function Camera({
       setStatus(faces ? "Checking face…" : "Camera on");
       report("Camera", true);
       if (!faces) return;
-      await watchFaces(player, signal, nativeWait, (sample) => {
-        const { problem } = sample;
+      await watchFaces(player, signal, nativeWait, eyes !== undefined, (sample) => {
+        const { at, look, problem } = sample;
         const visible = track.muted ? 0 : sample.faces;
         report("FaceDetection", true);
-        if (several) report("FaceModel", sample.full);
+        if (several || eyes) report("FaceModel", sample.full);
         setFull(sample.full);
         report("Camera", problem === undefined);
         setStatus(describe({ ...sample, faces: visible }));
-        signals(watch.next(visible, performance.now()));
+        signals(watch.next(visible, at));
+        if (eyes) signals(eyes.next(problem || !visible ? undefined : look, at));
       }).catch(() => fail("Face check unavailable.", "FaceDetection"));
     }
     queueMicrotask(() => {
@@ -160,7 +176,7 @@ export function Camera({
       });
     });
     return stop;
-  }, [faces, several, virtual, retry, watch]);
+  }, [faces, several, virtual, retry, watch, eyes]);
 
   return (
     <div className="camera">
@@ -178,8 +194,8 @@ export function Camera({
       ) : (
         <>
           <span role="status">{status}</span>
-          {several && !full && (
-            <span role="status">This computer can only check for one face.</span>
+          {(several || gaze) && !full && (
+            <span role="status">This computer can only check whether a face is there.</span>
           )}
         </>
       )}

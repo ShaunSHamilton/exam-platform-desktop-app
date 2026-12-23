@@ -1,15 +1,15 @@
 import PicoFace from "picoface";
 import type { FrameWindow } from "./frame";
-import type { Request, Response } from "./model";
+import type { Request, Response, Seen } from "./model";
 
 const loadMs = 30_000;
 const answerMs = 10_000;
 
 export type Detector = {
-  /** False when only the presence of a face can be told, not how many there are. */
+  /** False when only the presence of a face can be told, not how many or where they look. */
   full: boolean;
   /** Nothing when this picture could not be checked. */
-  faces(frame: ImageData): Promise<number | undefined>;
+  see(frame: ImageData): Promise<Seen | undefined>;
   close(): void;
 };
 
@@ -56,7 +56,7 @@ function workersDraw() {
   return new OffscreenCanvas(1, 1).getContext("webgl2") !== null;
 }
 
-async function openModel(): Promise<Detector> {
+async function openModel(gaze: boolean): Promise<Detector> {
   const { port, failed, close } = workersDraw() ? openWorker() : await openFrame();
   const answer = (timeoutMs: number) => {
     let timer: ReturnType<typeof setTimeout>;
@@ -70,21 +70,24 @@ async function openModel(): Promise<Detector> {
     return Promise.race([answered, failed]).finally(() => clearTimeout(timer));
   };
   try {
-    await answer(loadMs);
+    const ready = answer(loadMs);
+    const request: Request = { gaze };
+    port.postMessage(request);
+    await ready;
   } catch (error) {
     close();
     throw error;
   }
   return {
     full: true,
-    async faces(frame) {
+    async see(frame) {
       const result = answer(answerMs);
       const { width, height } = frame;
       const pixels = frame.data.buffer;
       const request: Request = { pixels, width, height, at: performance.now() };
       port.postMessage(request, [pixels]);
       const data = await result;
-      return "faces" in data ? data.faces : 0;
+      return "faces" in data ? data : undefined;
     },
     close,
   };
@@ -97,7 +100,7 @@ async function openBasic(): Promise<Detector> {
   const detect = PicoFace(cascade, { initialsize: 0.15, rotation: [0, 30, 330], memory: 3 });
   return {
     full: false,
-    faces: async (frame) => ((await detect(frame)).some(({ q }) => q > 30) ? 1 : 0),
+    see: async (frame) => ({ faces: (await detect(frame)).some(({ q }) => q > 30) ? 1 : 0 }),
     close: () => detect.terminate(),
   };
 }
@@ -108,22 +111,22 @@ const open = { model: openModel, basic: openBasic };
  * Old systems cannot run the model, and it can fail later too. A simple check for one face takes
  * over then.
  */
-export async function openDetector({ model, basic } = open): Promise<Detector> {
+export async function openDetector(gaze: boolean, { model, basic } = open): Promise<Detector> {
   const fallBack = (error: unknown) => {
     console.warn("Using the basic face check.", error);
     return basic();
   };
-  let current = await model().catch(fallBack);
+  let current = await model(gaze).catch(fallBack);
   let closed = false;
   return {
     get full() {
       return current.full;
     },
-    async faces(frame) {
+    async see(frame) {
       // The model takes the picture with it, so the basic check starts with the next one.
-      if (!current.full) return current.faces(frame);
-      return current.faces(frame).catch(async (error: unknown) => {
-        if (closed) return 0;
+      if (!current.full) return current.see(frame);
+      return current.see(frame).catch(async (error: unknown) => {
+        if (closed) return undefined;
         current.close();
         current = await fallBack(error);
         if (closed) current.close();

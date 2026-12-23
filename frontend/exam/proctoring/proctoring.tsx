@@ -20,6 +20,8 @@ const labels: Record<ProctorSignal["kind"], string> = {
   FaceReturned: "your face coming back into view",
   MultipleFaces: "more than one face in view",
   VirtualCamera: "the name of a virtual camera",
+  GazeAway: "looking away from the screen for long or often, and to which side",
+  GazeReturned: "looking back at the screen",
   WindowState: "minimizing or restoring the exam window",
   RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
   Interval: "a timer",
@@ -96,6 +98,13 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
           <li>
             Your camera checks for a face on this device, not your identity. No video is uploaded.
             {config.multipleFaces === true && " The app also notices when more people are in view."}
+          </li>
+        )}
+        {camera?.gaze && (
+          <li>
+            The app estimates on this device whether you look at the screen. It reports when you
+            look away for {camera.gaze.awaySeconds} seconds, or many times to the same side. Looking
+            at the keyboard while you type is fine. The estimate can be wrong.
           </li>
         )}
         {camera?.virtual && (

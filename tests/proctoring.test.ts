@@ -118,18 +118,28 @@ test("more than one face is reported once until the candidate is alone again", (
 
 test("each camera signal needs its own setting", () => {
   const { api, requests } = recorder();
-  const events = ["FaceLost", "FaceReturned", "MultipleFaces", "VirtualCamera"] as const;
+  const events = [
+    "FaceLost",
+    "FaceReturned",
+    "MultipleFaces",
+    "VirtualCamera",
+    "GazeAway",
+    "GazeReturned",
+  ] as const;
   const found: ProctorSignal[] = [
     { kind: "FaceLost" },
     { kind: "FaceReturned", absentMs: 1 },
     { kind: "MultipleFaces", count: 2 },
     { kind: "VirtualCamera", name: "OBS Virtual Camera", blocked: false },
+    { kind: "GazeAway", direction: "Left", repeated: false },
+    { kind: "GazeReturned", awayMs: 1 },
   ];
   for (const setting of [
     {},
     { faceDetection: true },
     { multipleFaces: true },
     { virtualCamera: "Detect" as const },
+    { gaze: { awaySeconds: 4 } },
   ]) {
     const reports = new Reports(api, { events: [...events], ...setting }, () => {});
     found.forEach((signal) => reports.signal("q", signal));
@@ -140,11 +150,11 @@ test("each camera signal needs its own setting", () => {
 test("a covered and a frozen camera are told apart from a working one", () => {
   const picture = (level: number) => ({ data: new Uint8ClampedArray(64 * 4).fill(level) });
   const watch = new PictureWatch();
-  expect(watch.next(picture(3), 0)).toBe("dark");
-  expect(watch.next(picture(90), 500)).toBeUndefined();
-  expect(watch.next(picture(90), 10_000)).toBeUndefined();
-  expect(watch.next(picture(90), 10_500)).toBe("frozen");
-  expect(watch.next(picture(91), 11_000)).toBeUndefined();
+  expect(watch.next(picture(3), 0)).toEqual({ fresh: true, problem: "dark" });
+  expect(watch.next(picture(90), 500)).toEqual({ fresh: true, problem: undefined });
+  expect(watch.next(picture(90), 10_000)).toEqual({ fresh: false, problem: undefined });
+  expect(watch.next(picture(90), 10_500)).toEqual({ fresh: false, problem: "frozen" });
+  expect(watch.next(picture(91), 11_000)).toEqual({ fresh: true, problem: undefined });
 });
 
 test("a virtual camera is replaced by the first real one that works", async () => {
@@ -228,25 +238,28 @@ test("the basic face check takes over when the model fails, at once or later", a
   const frame = {} as ImageData;
   const basic = async () => ({
     full: false,
-    faces: async () => 1,
+    see: async () => ({ faces: 1 }),
     close: () => void closed.push("basic"),
   });
-  const missing = await openDetector({ model: () => Promise.reject(new Error("no SIMD")), basic });
-  expect([missing.full, await missing.faces(frame)]).toEqual([false, 1]);
+  const missing = await openDetector(false, {
+    model: () => Promise.reject(new Error("no SIMD")),
+    basic,
+  });
+  expect([missing.full, await missing.see(frame)]).toEqual([false, { faces: 1 }]);
   let works = true;
   const model = async () => ({
     full: true,
-    faces: async () => {
+    see: async () => {
       if (!works) throw new Error("too slow");
-      return 2;
+      return { faces: 2 };
     },
     close: () => void closed.push("model"),
   });
-  const detector = await openDetector({ model, basic });
-  expect([detector.full, await detector.faces(frame)]).toEqual([true, 2]);
+  const detector = await openDetector(false, { model, basic });
+  expect([detector.full, await detector.see(frame)]).toEqual([true, { faces: 2 }]);
   works = false;
-  expect(await detector.faces(frame)).toBeUndefined();
-  expect([detector.full, await detector.faces(frame)]).toEqual([false, 1]);
+  expect(await detector.see(frame)).toBeUndefined();
+  expect([detector.full, await detector.see(frame)]).toEqual([false, { faces: 1 }]);
   detector.close();
   expect(closed).toEqual(["model", "basic"]);
 });
