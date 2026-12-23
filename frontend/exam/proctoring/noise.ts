@@ -43,10 +43,11 @@ class Stretch {
   }
 
   end(): NoiseSignal[] {
-    if (this.since === undefined) return [];
-    const durationMs = Math.round(this.last - this.since);
+    const { since } = this;
     this.since = undefined;
     this.recent = [];
+    if (since === undefined) return [];
+    const durationMs = Math.round(this.last - since);
     return [{ kind: "NoiseEnded", voice: this.voice, durationMs }];
   }
 }
@@ -59,9 +60,11 @@ export class NoiseWatch {
 
   constructor(private readonly sounds: boolean) {}
 
-  next({ voiceMs, level }: Heard, ms: number, now: number): NoiseSignal[] {
+  next({ voiceMs, level, silent }: Heard, ms: number, now: number): NoiseSignal[] {
     const signals = this.voice.add(voiceMs, now);
     if (!this.sounds) return signals;
+    // A muted microphone says nothing about how loud the room is.
+    if (silent) return [...signals, ...this.loud.add(0, now)];
     const loud = level > Math.max((this.floor ?? level) + loudStep, loudLeast);
     this.floor = Math.min(level, (this.floor ?? level) + (floorRise * ms) / 1_000);
     // Talking is loud too, and is already reported.

@@ -5,6 +5,19 @@ import tap from "./tap.js?url&no-inline";
 /** The voice detector only understands this rate. */
 const sampleRate = 16_000;
 const maxWaiting = 20;
+/** Sound comes in several times a second. Without any for this long, something broke. */
+const stalledMs = 5_000;
+
+/** One check after another, also across restarts, so that old sound never follows a reset. */
+let work: Promise<unknown> = Promise.resolve();
+const queue = <T>(signal: AbortSignal, command: string, data?: Uint8Array) => {
+  const result = work.then(() => {
+    signal.throwIfAborted();
+    return invoke<T>(command, data);
+  });
+  work = result.catch(() => undefined);
+  return result;
+};
 
 const unchanged = {
   channelCount: 1,
@@ -23,7 +36,15 @@ export async function listen(
   onEnd: () => void,
 ) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: unchanged, video: false });
-  const release = () => stream.getTracks().forEach((track) => track.stop());
+  let alive = true;
+  const watchdog = setInterval(() => {
+    if (!alive) onEnd();
+    alive = false;
+  }, stalledMs);
+  const release = () => {
+    clearInterval(watchdog);
+    stream.getTracks().forEach((track) => track.stop());
+  };
   if (signal.aborted) return release();
   signal.addEventListener("abort", release, { once: true });
   let context: AudioContext | undefined;
@@ -33,19 +54,20 @@ export async function listen(
     signal.addEventListener("abort", close, { once: true });
     if (context.sampleRate !== sampleRate) throw new Error("Unsupported sample rate.");
     await context.audioWorklet.addModule(tap);
-    await invoke("start_listening");
+    await queue(signal, "start_listening");
     if (signal.aborted) return;
     const node = new AudioWorkletNode(context, "tap");
     let waiting = 0;
-    let last: Promise<unknown> = Promise.resolve();
+    node.onprocessorerror = onEnd;
     node.port.onmessage = ({ data }: MessageEvent<Int16Array>) => {
       // A computer that cannot keep up skips sound instead of falling behind.
       if (signal.aborted || waiting >= maxWaiting) return;
       waiting++;
-      last = last
-        .then(() => invoke<Heard>("hear", new Uint8Array(data.buffer)))
+      void queue<Heard>(signal, "hear", new Uint8Array(data.buffer))
         .then((heard) => {
-          if (!signal.aborted) onHeard(heard, (data.length / sampleRate) * 1_000);
+          if (signal.aborted) return;
+          alive = true;
+          onHeard(heard, (data.length / sampleRate) * 1_000);
         })
         .catch(() => {
           if (!signal.aborted) onEnd();

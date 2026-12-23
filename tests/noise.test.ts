@@ -95,4 +95,33 @@ test("a pause ends what was heard and starts over", () => {
   for (let i = 1; i < 10; i++) watch.next(talk, batch, i * batch);
   expect(watch.stop()).toMatchObject([{ kind: "NoiseEnded", voice: true }]);
   expect([watch.stop(), watch.next(talk, batch, 60_000)]).toEqual([[], []]);
+  // A few words before a pause and a few after it are not one long talk.
+  watch.next(talk, batch, 60_256);
+  watch.next(talk, batch, 60_512);
+  watch.stop();
+  expect([60_768, 61_024].flatMap((now) => watch.next(talk, batch, now))).toEqual([]);
+});
+
+test("the usual noise of a room is not loud after the microphone was muted", () => {
+  const muted: Heard = { voiceMs: 0, level: -100, silent: true };
+  const fan: Heard = { voiceMs: 0, level: -40, silent: false };
+  expect(
+    listen(
+      [
+        [muted, 40],
+        [fan, 40],
+      ],
+      true,
+    ),
+  ).toEqual([]);
+  expect(
+    listen(
+      [
+        [fan, 40],
+        [muted, 400],
+        [fan, 40],
+      ],
+      true,
+    ),
+  ).toEqual([]);
 });
