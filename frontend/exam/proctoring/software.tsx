@@ -22,13 +22,15 @@ type Settings = NonNullable<Proctoring["software"]>;
 
 const key = ({ category, app }: FoundSoftware) => `${category} ${app}`;
 const names = (found: FoundSoftware[]) => [...new Set(found.map(({ app }) => app))].join(", ");
-const check = () => invoke<FoundSoftware[]>("check_software");
+/** Some software cannot be looked for on some systems. The check is then not complete. */
+type Check = { found: FoundSoftware[]; complete: boolean };
+const check = () => invoke<Check>("check_software");
 
 /** Turns checks into starts and stops. An app has to be gone twice, so a restart is not news. */
 export class SoftwareChanges {
   private running = new Map<string, { found: FoundSoftware; missed: boolean }>();
 
-  next(found: FoundSoftware[]) {
+  next({ found, complete }: Check) {
     const changes: (FoundSoftware & { running: boolean })[] = [];
     const now = new Set(found.map(key));
     for (const software of found) {
@@ -36,7 +38,7 @@ export class SoftwareChanges {
       this.running.set(key(software), { found: software, missed: false });
     }
     for (const [id, entry] of this.running) {
-      if (now.has(id)) continue;
+      if (now.has(id) || !complete) continue;
       if (entry.missed) {
         this.running.delete(id);
         changes.push({ ...entry.found, running: false });
@@ -46,21 +48,15 @@ export class SoftwareChanges {
   }
 }
 
-function useSoftware(
-  everyMs: number,
-  onCheck: (found: FoundSoftware[]) => void,
-  onFail: () => void,
-) {
+function useSoftware(everyMs: number, onCheck: (result?: Check) => void) {
   const checked = useEffectEvent(onCheck);
-  const failed = useEffectEvent(onFail);
   useEffect(() => {
     let stopped = false;
     void (async () => {
       while (!stopped) {
-        const found = await check().catch(() => undefined);
+        const result = await check().catch(() => undefined);
         if (stopped) return;
-        if (found) checked(found);
-        else failed();
+        checked(result);
         await nativeWait(everyMs);
       }
     })();
@@ -70,21 +66,39 @@ function useSoftware(
   }, [everyMs]);
 }
 
+const environments: SoftwareCategory[] = ["VirtualMachine", "RemoteSession"];
+
+function advice(found: FoundSoftware[], mustClose?: boolean) {
+  const inside = found.filter(({ category }) => environments.includes(category));
+  const apps = found.filter((software) => !inside.includes(software));
+  return [
+    apps.length > 0 && `Close ${names(apps)}${mustClose ? " to start the exam." : "."}`,
+    inside.length > 0 &&
+      `This computer looks like a virtual or remote one: ${names(inside)}. ${
+        mustClose ? "Use another computer for this exam." : "This will be reported."
+      }`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function SoftwareNotice({ settings }: { settings: Settings }) {
-  const [found, setFound] = useState<FoundSoftware[]>([]);
-  useSoftware(startCheckMs, setFound, () => setFound([]));
+  const [result, setResult] = useState<Check>();
+  const [failed, setFailed] = useState(false);
+  useSoftware(startCheckMs, (next) => {
+    setResult(next);
+    setFailed(!next);
+  });
   const watched = [...settings.watch.map((category) => labels[category]), ...(settings.apps ?? [])];
   return (
     <li>
-      The app looks for {watched.join(", ")} while the exam runs.
+      The app looks for {watched.join(", ")} now and during the exam. Before the exam, nothing it
+      finds is sent.
       {settings.watch.includes("Meeting") &&
-        " It reads window titles to find calls in a browser. Titles are not sent."}
-      {found.length > 0 && (
-        <strong role="alert">
-          {" "}
-          Found now: {names(found)}. {settings.mustClose ? "You cannot start until" : "Make sure"}{" "}
-          {settings.mustClose ? "this is closed." : "to close this before you start."}
-        </strong>
+        " It reads window titles to find calls in a browser. Titles are never sent."}
+      {failed && <strong role="alert"> The app could not check what is running.</strong>}
+      {result && result.found.length > 0 && (
+        <strong role="alert"> {advice(result.found, settings.mustClose)}</strong>
       )}
     </li>
   );
@@ -99,14 +113,11 @@ export function SoftwareWatch({
 }) {
   const [changes] = useState(() => new SoftwareChanges());
   const [found, setFound] = useState<FoundSoftware[]>([]);
-  useSoftware(
-    checkMs,
-    (next) => {
-      setFound(next);
-      onStatus(true);
-      for (const change of changes.next(next)) onChange(change);
-    },
-    () => onStatus(false),
-  );
+  useSoftware(checkMs, (result) => {
+    onStatus(result?.complete ?? false);
+    if (!result) return;
+    setFound(result.found);
+    for (const change of changes.next(result)) onChange(change);
+  });
   return found.length > 0 && <span role="status">Running: {names(found)}.</span>;
 }

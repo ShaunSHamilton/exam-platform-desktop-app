@@ -6,7 +6,7 @@ use image::{
     imageops::{replace, thumbnail},
 };
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
@@ -205,9 +205,20 @@ impl Policy {
         let Some(config) = paper.get("proctoring") else {
             return Ok(Self::default());
         };
-        let policy: Self =
-            serde_json::from_value(config.clone()).map_err(|_| StatusCode::BAD_GATEWAY)?;
-        if let Some(shots) = &policy.screenshots
+        Self::checked(config).map_err(|_| StatusCode::BAD_GATEWAY)
+    }
+
+    /// Reads a policy and refuses values that this app cannot use.
+    pub fn checked<'de, D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let policy = Self::deserialize(source)?;
+        policy
+            .valid()
+            .then_some(policy)
+            .ok_or_else(|| serde::de::Error::custom("unusable proctoring settings"))
+    }
+
+    fn valid(&self) -> bool {
+        if let Some(shots) = &self.screenshots
             && (!(1..=3840).contains(&shots.size.max_width)
                 || !(1..=3840).contains(&shots.size.max_height)
                 || shots
@@ -217,16 +228,9 @@ impl Policy {
                     .away_seconds
                     .is_some_and(|seconds| !(5..=600).contains(&seconds)))
         {
-            return Err(StatusCode::BAD_GATEWAY);
+            return false;
         }
-        if policy
-            .software
-            .as_ref()
-            .is_some_and(|software| !software.valid())
-        {
-            return Err(StatusCode::BAD_GATEWAY);
-        }
-        Ok(policy)
+        self.software.as_ref().is_none_or(software::Policy::valid)
     }
 
     pub(super) fn cover_displays(&self) -> bool {

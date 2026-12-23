@@ -4,7 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Process, ProcessRefreshKind, ProcessesToUpdate, Product, System, UpdateKind};
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, Product, System, UpdateKind};
 use tauri::State;
 
 use super::{Desktop, View};
@@ -184,14 +184,44 @@ const RULES: &[Rule] = &[
     (Assistant, "Ollama", &["ollama", "ollama app"]),
 ];
 
+const BROWSERS: &[&str] = &[
+    "chrome",
+    "google chrome",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+    "msedge",
+    "microsoft edge",
+    "microsoft-edge",
+    "firefox",
+    "firefox-bin",
+    "librewolf",
+    "zen",
+    "brave",
+    "brave browser",
+    "brave-browser",
+    "opera",
+    "vivaldi",
+    "vivaldi-bin",
+    "arc",
+    "safari",
+    "duckduckgo",
+];
+
 /// Calls in a browser have no process of their own, only a page title.
-fn browser_call(title: &str) -> Option<&'static str> {
+fn browser_call(executable: &str, title: &str) -> Option<&'static str> {
+    // Documents and search results can carry the name of a meeting too.
+    let document = [
+        "- Google Docs",
+        "- Google Sheets",
+        "- Google Slides",
+        "- Google Search",
+    ];
+    if !BROWSERS.contains(&executable) || document.iter().any(|site| title.contains(site)) {
+        return None;
+    }
     let title = title.trim();
-    if ["Meet - ", "Meet – ", "Meet: "]
-        .iter()
-        .any(|start| title.starts_with(start))
-        || title.contains("meet.google.com")
-    {
+    if title.starts_with("Meet - ") || title.starts_with("Meet – ") {
         return Some("Google Meet");
     }
     [
@@ -301,10 +331,27 @@ mod session {
     }
 }
 
-fn scan(policy: &Policy) -> BTreeSet<Found> {
+#[derive(Default, Serialize)]
+pub struct Scan {
+    pub(super) found: BTreeSet<Found>,
+    /// False when some of the software could not be looked for. What is missing is then unknown.
+    complete: bool,
+}
+
+/// Other people can be logged in too. What they run is not the candidate's.
+fn same_user(process: &Process, own: &Process) -> bool {
+    if cfg!(windows) {
+        process.session_id() == own.session_id()
+    } else {
+        process.user_id() == own.user_id()
+    }
+}
+
+/// Fails when processes cannot be read at all.
+fn scan(policy: &Policy) -> Result<Scan, ()> {
     static SYSTEM: Mutex<Option<System>> = Mutex::new(None);
     let watches = |category| policy.watch.contains(&category);
-    let mut found = BTreeSet::new();
+    let (mut found, mut complete) = (BTreeSet::new(), true);
     let mut add = |category, app: &str| {
         found.insert(Found {
             category,
@@ -313,45 +360,54 @@ fn scan(policy: &Policy) -> BTreeSet<Found> {
     };
 
     let mut system = SYSTEM.lock().unwrap_or_else(PoisonError::into_inner);
-    if system.is_none() {
-        *system = System::new().ok();
-    }
-    if let Some(system) = &mut *system {
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .without_tasks()
-                .with_exe(UpdateKind::OnlyIfNotSet),
-        );
-        let extra: Vec<_> = policy.apps.iter().map(|app| app.trim()).collect();
-        for process in system.processes().values() {
-            let name = executable(process);
-            for (category, app) in known(&name).filter(|(category, _)| watches(*category)) {
-                add(category, app);
-            }
-            for app in &extra {
-                if app.to_lowercase() == name {
-                    add(Category::Other, app);
-                }
-            }
+    let system = match &mut *system {
+        Some(system) => system,
+        empty => empty.insert(System::new().map_err(|_| ())?),
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(UpdateKind::OnlyIfNotSet)
+            .with_user(UpdateKind::OnlyIfNotSet),
+    );
+    let own = system
+        .process(Pid::from_u32(std::process::id()))
+        .ok_or(())?;
+    for process in system.processes().values() {
+        if !same_user(process, own) {
+            continue;
         }
-        if watches(Category::HiddenWindow) {
-            for pid in session::hidden_windows() {
-                let process = system.process(sysinfo::Pid::from_u32(pid));
-                add(
-                    Category::HiddenWindow,
-                    &process.map_or_else(|| "Unknown".into(), executable),
-                );
+        let name = executable(process);
+        for (category, app) in known(&name).filter(|(category, _)| watches(*category)) {
+            add(category, app);
+        }
+        for app in policy.apps.iter().map(|app| app.trim()) {
+            if app.to_lowercase() == name {
+                add(Category::Other, app);
             }
         }
     }
-    drop(system);
-
+    let name_of = |pid| {
+        system
+            .process(Pid::from_u32(pid))
+            .map_or_else(|| "Unknown".into(), executable)
+    };
+    if watches(Category::HiddenWindow) {
+        for pid in session::hidden_windows() {
+            add(Category::HiddenWindow, &name_of(pid));
+        }
+    }
     if watches(Meeting) {
-        for window in xcap::Window::all().unwrap_or_default() {
-            if window.pid().is_ok_and(|pid| pid != std::process::id())
-                && let Some(app) = window.title().ok().as_deref().and_then(browser_call)
+        let windows = xcap::Window::all();
+        if let Err(err) = &windows {
+            tracing::warn!(target: "proctoring", %err, "could not list windows");
+        }
+        complete = windows.is_ok();
+        for window in windows.unwrap_or_default() {
+            if let (Ok(pid), Ok(title)) = (window.pid(), window.title())
+                && let Some(app) = browser_call(&name_of(pid), &title)
             {
                 add(Meeting, app);
             }
@@ -368,17 +424,17 @@ fn scan(policy: &Policy) -> BTreeSet<Found> {
     if watches(Category::RemoteSession) && session::remote() {
         add(Category::RemoteSession, "Remote desktop session");
     }
-    found
+    Ok(Scan { found, complete })
 }
 
-pub(super) async fn running(policy: Policy) -> Result<BTreeSet<Found>, ()> {
+pub(super) async fn running(policy: Policy) -> Result<Scan, ()> {
     tauri::async_runtime::spawn_blocking(move || scan(&policy))
         .await
-        .map_err(|_| ())
+        .map_err(|_| ())?
 }
 
 #[tauri::command]
-pub async fn check_software(desktop: State<'_, Desktop>) -> Result<BTreeSet<Found>, ()> {
+pub async fn check_software(desktop: State<'_, Desktop>) -> Result<Scan, ()> {
     let policy = {
         let attempt = desktop.attempt.lock().await;
         match &attempt.view {
@@ -412,22 +468,31 @@ mod tests {
 
     #[test]
     fn browser_calls_are_found_by_title() {
-        assert_eq!(
-            browser_call("Meet - abc-defg-hij - Google Chrome"),
-            Some("Google Meet")
-        );
-        assert_eq!(browser_call("Meet – Weekly sync"), Some("Google Meet"));
-        assert_eq!(
-            browser_call("Chat | Microsoft Teams - Edge"),
-            Some("Microsoft Teams")
-        );
+        for (browser, title, app) in [
+            (
+                "chrome",
+                "Meet - abc-defg-hij - Google Chrome",
+                "Google Meet",
+            ),
+            (
+                "firefox",
+                "Meet – Weekly sync — Mozilla Firefox",
+                "Google Meet",
+            ),
+            ("msedge", "Chat | Microsoft Teams - Edge", "Microsoft Teams"),
+        ] {
+            assert_eq!(browser_call(browser, title), Some(app));
+            assert_eq!(browser_call("winword", title), None);
+        }
         for title in [
             "",
             "Meeting notes",
+            "Meet - Weekly sync - Google Docs - Google Chrome",
+            "meet.google.com - Google Search",
             "How to use Google Meet",
             "Zoom in and out",
         ] {
-            assert_eq!(browser_call(title), None, "{title}");
+            assert_eq!(browser_call("chrome", title), None, "{title}");
         }
     }
 
@@ -467,7 +532,9 @@ mod tests {
             must_close: false,
         };
         assert!(policy.valid());
-        let found: Vec<_> = scan(&policy).into_iter().collect();
+        let scan = scan(&policy).unwrap();
+        assert!(scan.complete);
+        let found: Vec<_> = scan.found.into_iter().collect();
         assert_eq!(
             found,
             [Found {
