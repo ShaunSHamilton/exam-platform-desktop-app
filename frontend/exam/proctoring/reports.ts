@@ -21,6 +21,9 @@ function detects(config: Proctoring, trigger: Trigger) {
     case "GazeAway":
     case "GazeReturned":
       return config.gaze !== undefined;
+    case "Noise":
+    case "NoiseEnded":
+      return config.microphone !== undefined;
     case "RestrictedInput":
       return config.restrictedInput !== undefined;
     case "Displays":

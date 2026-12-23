@@ -8,6 +8,8 @@ export type ProctorSignal =
   | { kind: "VirtualCamera"; name: string; blocked: boolean }
   | { kind: "GazeAway"; direction: Direction; repeated: boolean }
   | { kind: "GazeReturned"; awayMs: number }
+  | { kind: "Noise"; voice: boolean }
+  | { kind: "NoiseEnded"; voice: boolean; durationMs: number }
   | { kind: "WindowState"; minimized: boolean }
   | { kind: "RestrictedInput"; input: RestrictedInput; blocked: boolean }
   | { kind: "Interval" }
@@ -37,6 +39,7 @@ export type Monitor =
   | "Camera"
   | "FaceDetection"
   | "FaceModel"
+  | "Microphone"
   | "Software";
 export type RestrictedInput = "Copy" | "Cut" | "Paste" | "ContextMenu" | "Print" | "PrintScreen";
 export type ProctorEvent = ProctorSignal & { questionId: string; at: number };
@@ -47,6 +50,7 @@ export type Proctoring = {
   multipleFaces?: boolean;
   virtualCamera?: "Detect" | "Block";
   gaze?: { awaySeconds: number };
+  microphone?: "Voice" | "Sound";
   screenshots?: {
     triggers: ProctorSignal["kind"][];
     maxWidth: number;

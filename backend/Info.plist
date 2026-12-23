@@ -5,6 +5,6 @@
   <key>NSCameraUsageDescription</key>
   <string>Show your camera preview or check for a face during a proctored exam.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Record your answers to speaking questions.</string>
+  <string>Record your answers to speaking questions, or notice voices during a proctored exam.</string>
 </dict>
 </plist>

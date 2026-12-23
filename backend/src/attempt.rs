@@ -15,6 +15,7 @@ pub mod covers;
 pub mod delivery;
 pub mod displays;
 mod foreground;
+pub mod hearing;
 pub mod link;
 mod proctoring;
 mod shield;

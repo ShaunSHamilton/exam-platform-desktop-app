@@ -27,6 +27,8 @@ pub(super) enum Trigger {
     VirtualCamera,
     GazeAway,
     GazeReturned,
+    Noise,
+    NoiseEnded,
     WindowState,
     RestrictedInput,
     Interval,
@@ -46,6 +48,7 @@ enum Component {
     Camera,
     FaceDetection,
     FaceModel,
+    Microphone,
     Software,
 }
 
@@ -97,6 +100,13 @@ enum Details {
     },
     GazeReturned {
         away_ms: u64,
+    },
+    Noise {
+        voice: bool,
+    },
+    NoiseEnded {
+        voice: bool,
+        duration_ms: u64,
     },
     WindowState {
         minimized: bool,
@@ -164,6 +174,8 @@ impl Event {
             Details::VirtualCamera { .. } => Trigger::VirtualCamera,
             Details::GazeAway { .. } => Trigger::GazeAway,
             Details::GazeReturned { .. } => Trigger::GazeReturned,
+            Details::Noise { .. } => Trigger::Noise,
+            Details::NoiseEnded { .. } => Trigger::NoiseEnded,
             Details::WindowState { .. } => Trigger::WindowState,
             Details::RestrictedInput { .. } => Trigger::RestrictedInput,
             Details::Interval => Trigger::Interval,
@@ -213,6 +225,14 @@ struct Gaze {
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
+enum MicrophoneMode {
+    /// Only voices.
+    Voice,
+    /// Voices and other loud sounds.
+    Sound,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 enum CameraMode {
     Detect,
     Block,
@@ -238,6 +258,8 @@ pub struct Policy {
     virtual_camera: Option<CameraMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gaze: Option<Gaze>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    microphone: Option<MicrophoneMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     monitors: Option<MonitorMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -308,6 +330,7 @@ impl Policy {
             Trigger::MultipleFaces => self.multiple_faces,
             Trigger::VirtualCamera => self.virtual_camera.is_some(),
             Trigger::GazeAway | Trigger::GazeReturned => self.gaze.is_some(),
+            Trigger::Noise | Trigger::NoiseEnded => self.microphone.is_some(),
             Trigger::RestrictedInput => self.restricted_input.is_some(),
             Trigger::Displays => self.monitors.is_some(),
             Trigger::Software => self.software.is_some(),

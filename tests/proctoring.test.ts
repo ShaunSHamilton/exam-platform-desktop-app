@@ -125,6 +125,8 @@ test("each camera signal needs its own setting", () => {
     "VirtualCamera",
     "GazeAway",
     "GazeReturned",
+    "Noise",
+    "NoiseEnded",
   ] as const;
   const found: ProctorSignal[] = [
     { kind: "FaceLost" },
@@ -133,6 +135,8 @@ test("each camera signal needs its own setting", () => {
     { kind: "VirtualCamera", name: "OBS Virtual Camera", blocked: false },
     { kind: "GazeAway", direction: "Left", repeated: false },
     { kind: "GazeReturned", awayMs: 1 },
+    { kind: "Noise", voice: true },
+    { kind: "NoiseEnded", voice: true, durationMs: 1 },
   ];
   for (const setting of [
     {},
@@ -140,6 +144,7 @@ test("each camera signal needs its own setting", () => {
     { multipleFaces: true },
     { virtualCamera: "Detect" as const },
     { gaze: { awaySeconds: 4 } },
+    { microphone: "Voice" as const },
   ]) {
     const reports = new Reports(api, { events: [...events], ...setting }, () => {});
     found.forEach((signal) => reports.signal("q", signal));

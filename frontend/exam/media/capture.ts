@@ -1,4 +1,5 @@
 import type { Turn } from "../model";
+import { holdSound } from "./sound";
 
 const countdownSeconds = 3;
 
@@ -7,6 +8,20 @@ export type Phase =
   | { kind: "recording"; until: number; stop: () => void };
 
 export async function captureTurn(
+  turn: Turn,
+  signal: AbortSignal,
+  change: (phase: Phase) => void,
+): Promise<Blob> {
+  // Some systems silence one of two recordings, so monitoring has to let go first.
+  const release = holdSound();
+  try {
+    return await record(turn, signal, change);
+  } finally {
+    release();
+  }
+}
+
+async function record(
   turn: Turn,
   signal: AbortSignal,
   change: (phase: Phase) => void,

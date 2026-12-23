@@ -55,6 +55,8 @@ fn main() -> ExitCode {
             attempt::protection_works,
             attempt::displays::check_displays,
             attempt::software::check_software,
+            attempt::hearing::start_listening,
+            attempt::hearing::hear,
             attempt::displays::display_settings,
             #[cfg(windows)]
             attempt::displays::disable_display,
@@ -70,6 +72,7 @@ fn main() -> ExitCode {
         .setup(|app| {
             attempt::manage(app.handle())?;
             app.manage(update::Updates::new()?);
+            app.manage(attempt::hearing::Ear::default());
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if let Err(err) = app.deep_link().register_all() {
                 tracing::warn!(%err, "could not register desktop links");
