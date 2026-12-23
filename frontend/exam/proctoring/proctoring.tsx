@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import type { Proctoring, ProctorSignal, RestrictedInput } from "../model";
 import { Camera } from "./camera";
 import { Displays } from "./displays";
+import { FocusWatch } from "./focus";
 import { watchInput } from "./input";
 import { Reports, sendsEvent, takesScreenshot, watches } from "./reports";
 
@@ -57,8 +58,18 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
         {screenshots && (
           <li>
             The exam service receives screenshots of your entire primary display on{" "}
-            {moments(config)}. Close private windows and notifications. Screenshots can include
-            other apps and the camera preview.
+            {moments(config)}.{" "}
+            {takesScreenshot(config, "WindowFocus") && (
+              <>
+                If you switch to another window, the screenshot shows the display that window is on
+                {config.screenshots?.awaySeconds
+                  ? ` and repeats every ${config.screenshots.awaySeconds} seconds until you return`
+                  : ""}
+                .{" "}
+              </>
+            )}
+            Close private windows and notifications. Screenshots can include other apps and the
+            camera preview.
           </li>
         )}
         {config.webcam === true && <li>You’ll see a live camera preview.</li>}
@@ -68,6 +79,9 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
           </li>
         )}
         {config.monitors && <li>The app checks how many displays are connected.</li>}
+        {config.focusedApp === true && watches(config, "WindowFocus") && (
+          <li>If you switch to another app, the exam service receives its name.</li>
+        )}
         {config.restrictedInput === "Block" && (
           <li>
             Copy, cut, paste, text drop, print and the right-click menu are turned off during the
@@ -89,27 +103,33 @@ export function ProctoringControls({
   const { config } = reports;
   const [windowError, setWindowError] = useState(false);
   const watchFocus = watches(config, "WindowFocus");
-  const onFocus = useEffectEvent((focused: boolean) =>
-    reports.signal(questionId, { kind: "WindowFocus", focused }),
+  const awaySeconds = takesScreenshot(config, "WindowFocus")
+    ? config.screenshots?.awaySeconds
+    : undefined;
+  const onFocus = useEffectEvent((focused: boolean, repeated = false) =>
+    reports.signal(questionId, { kind: "WindowFocus", focused }, repeated),
   );
   useEffect(() => {
     if (!watchFocus) return;
     let stopped = false;
-    let previous: boolean | undefined;
+    const focus = new FocusWatch(
+      (focused) => void onFocus(focused),
+      () => void onFocus(false, true),
+      awaySeconds,
+    );
     const listener = getCurrentWindow()
       .onFocusChanged(({ payload }) => {
-        if (stopped || payload === previous) return;
-        previous = payload;
-        onFocus(payload);
+        if (!stopped) focus.change(payload);
       })
       .catch(() => {
         if (!stopped) setWindowError(true);
       });
     return () => {
       stopped = true;
+      focus.stop();
       void listener.then((off) => off?.());
     };
-  }, [watchFocus]);
+  }, [watchFocus, awaySeconds]);
 
   const watchState = watches(config, "WindowState");
   const onState = useEffectEvent((minimized: boolean) =>

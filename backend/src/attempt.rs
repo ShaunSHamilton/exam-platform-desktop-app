@@ -10,6 +10,7 @@ use crate::update::Updates;
 
 pub mod delivery;
 pub mod displays;
+mod foreground;
 mod proctoring;
 
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";

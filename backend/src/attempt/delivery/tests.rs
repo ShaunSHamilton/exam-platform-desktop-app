@@ -190,6 +190,28 @@ fn optional_signals_need_their_setting_and_their_trigger() {
 }
 
 #[test]
+fn the_switched_app_is_named_natively_and_never_by_the_page() {
+    let mut event: Event = serde_json::from_value(
+        json!({"kind":"WindowFocus", "at":1, "questionId":"q", "focused":false, "app":"Forged"}),
+    )
+    .unwrap();
+    assert!(event.lost_focus());
+    assert!(
+        serde_json::to_value(&event)
+            .unwrap()
+            .get("app")
+            .is_none()
+    );
+    event.set_app(Some("Notepad".into()));
+    assert_eq!(serde_json::to_value(&event).unwrap()["app"], "Notepad");
+    let returned: Event = serde_json::from_value(
+        json!({"kind":"WindowFocus", "at":1, "questionId":"q", "focused":true}),
+    )
+    .unwrap();
+    assert!(!returned.lost_focus());
+}
+
+#[test]
 fn question_ids_cannot_remove_path_segments() {
     let desktop = Desktop::new().unwrap();
     for id in ["", ".", ".."] {

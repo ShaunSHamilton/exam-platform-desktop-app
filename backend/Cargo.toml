@@ -31,7 +31,10 @@ tracing = "0.1.44"
 xcap = "0.10.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Graphics_Gdi"] }
+windows = { version = "0.62.2", features = [
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [lints]
 workspace = true

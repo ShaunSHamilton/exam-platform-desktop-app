@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { afterEach, describe, expect, test, vi } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
+import { FocusWatch } from "../frontend/exam/proctoring/focus";
 import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
 import { jitter } from "../frontend/exam/proctoring/proctoring";
 import { Reports } from "../frontend/exam/proctoring/reports";
@@ -224,4 +225,61 @@ test("input that cannot be cancelled is not reported as blocked", () => {
 test("timed screenshots vary around the configured interval", () => {
   expect(jitter(60_000, 0)).toBe(45_000);
   expect(jitter(60_000, 1)).toBe(75_000);
+});
+
+describe("window focus", () => {
+  afterEach(() => vi.useRealTimers());
+
+  function watch(awaySeconds?: number) {
+    vi.useFakeTimers();
+    const seen: (boolean | "still away")[] = [];
+    const focus = new FocusWatch(
+      (focused) => seen.push(focused),
+      () => seen.push("still away"),
+      awaySeconds,
+    );
+    return { focus, seen };
+  }
+
+  test("changes are reported at once, and a flap on return only once", () => {
+    const { focus, seen } = watch();
+    focus.change(false);
+    expect(seen).toEqual([false]);
+    vi.advanceTimersByTime(3000);
+    for (const focused of [true, false, true]) focus.change(focused);
+    vi.advanceTimersByTime(3000);
+    expect(seen).toEqual([false, true]);
+    focus.stop();
+  });
+
+  test("a change that outlasts the quiet period is still reported", () => {
+    const { focus, seen } = watch();
+    focus.change(true);
+    focus.change(false);
+    vi.advanceTimersByTime(100);
+    expect(seen).toEqual([true, false]);
+    focus.stop();
+  });
+
+  test("repeats while away and stops on return or when monitoring ends", () => {
+    const { focus, seen } = watch(10);
+    focus.change(false);
+    vi.advanceTimersByTime(25_000);
+    expect(seen).toEqual([false, "still away", "still away"]);
+    focus.change(true);
+    vi.advanceTimersByTime(25_000);
+    expect(seen).toEqual([false, "still away", "still away", true]);
+    focus.change(false);
+    focus.stop();
+    vi.advanceTimersByTime(25_000);
+    expect(seen).toEqual([false, "still away", "still away", true, false]);
+  });
+});
+
+test("repeat captures while away send a screenshot without another event", async () => {
+  const { api, requests } = recorder();
+  const reports = new Reports(api, { events: ["WindowFocus"], screenshots }, () => {});
+  reports.signal("a", focus, true);
+  await reports.submit();
+  expect(requests.map(({ kind }) => kind)).toEqual(["screenshot", "submit"]);
 });

@@ -40,7 +40,7 @@ export class Reports {
     private readonly failed: () => void,
   ) {}
 
-  signal(questionId: string, signal: ProctorSignal) {
+  signal(questionId: string, signal: ProctorSignal, screenshotOnly = false) {
     if (this.finishing) return;
     const event = { questionId, at: Date.now(), ...signal };
     const send = (kind: "event" | "screenshot", captured?: () => void) => {
@@ -57,7 +57,7 @@ export class Reports {
         });
       this.pending.add(work);
     };
-    if (sendsEvent(this.config, signal.kind)) send("event");
+    if (!screenshotOnly && sendsEvent(this.config, signal.kind)) send("event");
     if (takesScreenshot(this.config, signal.kind)) {
       if (signal.kind === "QuestionSubmission" || signal.kind === "QuestionNavigation") {
         return new Promise<void>((captured) => send("screenshot", captured));
