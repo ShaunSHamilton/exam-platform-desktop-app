@@ -8,6 +8,7 @@ import { Camera, CameraTest, cameraSettings } from "./camera";
 import { Displays } from "./displays";
 import { FocusWatch } from "./focus";
 import { watchInput } from "./input";
+import { Microphone, MicrophoneTest } from "./microphone";
 import { SoftwareNotice, SoftwareWatch } from "./software";
 import { nativeWait, repeat, watchSuspend } from "./wait";
 import { Reports, sendsEvent, takesScreenshot, watches } from "./reports";
@@ -22,6 +23,8 @@ const labels: Record<ProctorSignal["kind"], string> = {
   VirtualCamera: "the name of a virtual camera",
   GazeAway: "looking away from the screen for long or often, and to which side",
   GazeReturned: "looking back at the screen",
+  Noise: "voices or other loud sounds near you",
+  NoiseEnded: "when such sounds stop, and how long they lasted",
   WindowState: "minimizing or restoring the exam window",
   RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
   Interval: "a timer",
@@ -51,6 +54,7 @@ export function monitored(config: Proctoring) {
   return Boolean(
     config.events?.length ||
     cameraSettings(config) ||
+    config.microphone ||
     config.monitors ||
     config.restrictedInput ||
     config.contentProtection === true ||
@@ -112,6 +116,19 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
             {camera.virtual === "Block"
               ? "Use a real camera. Virtual cameras do not work in this exam."
               : "The app checks whether your camera is a virtual one."}
+          </li>
+        )}
+        {config.microphone && (
+          <li>
+            The app listens for{" "}
+            {config.microphone === "Voice" ? "voices" : "voices and loud sounds"} on this device. It
+            does not record or send what it hears, and it stops listening while an exam recording
+            plays or you record an answer. Take the exam in a quiet place.
+          </li>
+        )}
+        {config.microphone && (
+          <li>
+            <MicrophoneTest mode={config.microphone} />
           </li>
         )}
         {camera && (
@@ -329,6 +346,13 @@ export function ProctoringControls({
               reports.signal(questionId, { kind: "Displays", count, mirrored })
             }
             onStatus={(working) => status("Displays", working)}
+          />
+        )}
+        {config.microphone && (
+          <Microphone
+            mode={config.microphone}
+            onSignal={(signal) => reports.signal(questionId, signal)}
+            onStatus={status}
           />
         )}
         {config.software && (

@@ -3,6 +3,7 @@ import type { ExamApi } from "./api";
 import { useConnection } from "./connection";
 import { Draft, type SaveState } from "./draft";
 import { MediaContext, type CaptureState, type Playback } from "./media/player";
+import { holdSound } from "./media/sound";
 import { completion, type Answer, type Delivery, type Paper, type Progress } from "./model";
 import { Navigator, type Statuses } from "./navigation";
 import { monitored, ProctoringControls } from "./proctoring/proctoring";
@@ -114,6 +115,8 @@ function Page({
   const [captureState, capture] = useState<CaptureState>("idle");
   const capturing = captureState !== "idle";
   const [active, activate] = useState<Playback | null>(null);
+  const sounding = capturing || active !== null;
+  useEffect(() => (sounding ? holdSound() : undefined), [sounding]);
   const initial = useRef<Answer | undefined>(undefined);
   const [state, report] = useState<SaveState>();
   const changed = useRef(false);
