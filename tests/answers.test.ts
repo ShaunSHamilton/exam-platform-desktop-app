@@ -40,6 +40,7 @@ describe("save before leaving", () => {
       for (const [status, tries] of [
         [0, 3],
         [403, 1],
+        [429, 1],
       ] as const) {
         const sent: Answer[] = [];
         const states: string[] = [];
@@ -55,6 +56,7 @@ describe("save before leaving", () => {
           vi.advanceTimersByTime(1000);
           for (let j = 0; j < 8; j++) await Promise.resolve();
         }
+        draft.reconnect();
         expect(sent).toHaveLength(tries);
         expect(states.at(-1)).toBe(status === 0 ? "saved" : "failed");
       }
@@ -84,6 +86,26 @@ describe("save before leaving", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  test("a retry in flight is pending, so the answer cannot be discarded under it", async () => {
+    const gate = Promise.withResolvers<void>();
+    const states: string[] = [];
+    let tries = 0;
+    const draft = new Draft(
+      async () => {
+        if (++tries === 1) throw new ExamError(0);
+        await gate.promise;
+      },
+      (state) => states.push(state),
+    );
+    draft.change(last);
+    await draft.flush();
+    expect(states.at(-1)).toBe("failed");
+    draft.reconnect();
+    expect(states.at(-1)).toBe("pending");
+    gate.resolve();
+    expect(await draft.flush()).toBe(true);
+    expect(states.at(-1)).toBe("saved");
   });
   test("serializes edits made during an outstanding save", async () => {
     const gate = Promise.withResolvers<void>();

@@ -187,7 +187,7 @@ impl Desktop {
         &self,
         app: &AppHandle,
         operation: Operation,
-        captured: Option<Channel<()>>,
+        captured: Option<Channel<bool>>,
     ) -> Result<(), u16> {
         // Joining the queue first keeps the order, however long this report takes to prepare.
         let (_turn, prepared) = tokio::try_join!(
@@ -230,7 +230,7 @@ impl Desktop {
         &self,
         app: &AppHandle,
         mut operation: Operation,
-        captured: Option<Channel<()>>,
+        captured: Option<Channel<bool>>,
     ) -> Result<Option<Report<'_>>, u16> {
         let shown = follow_focus(self, &mut operation).await;
         let (token, request, expected) = {
@@ -256,7 +256,7 @@ impl Desktop {
             .await
             .map_err(|status| status.as_u16())?;
         if let Some(captured) = captured {
-            let _ = captured.send(());
+            let _ = captured.send(shot.is_some());
         }
         let Some(shot) = shot else {
             return Ok(None);

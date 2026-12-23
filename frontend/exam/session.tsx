@@ -152,7 +152,7 @@ function Page({
   }, [api, id, draft, retry]);
   useConnection(() => {
     if (!delivery) setRetry((n) => n + 1);
-    if (state === "failed") void draft.flush();
+    draft.reconnect();
   });
   const item = delivery?.item;
   useEffect(() => {

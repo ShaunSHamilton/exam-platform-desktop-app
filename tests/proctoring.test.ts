@@ -108,7 +108,7 @@ test("submission waits for pending reports, even on failure, and suspends new on
 
 test("navigation waits for the frame but not its upload; submission waits for both", async () => {
   const upload = Promise.withResolvers<Response>();
-  let captured: (() => void) | undefined;
+  let captured: ((taken: boolean) => void) | undefined;
   let submitted = false;
   const api = new ExamApi(async (request) => {
     if (request.kind === "screenshot") {
@@ -121,7 +121,7 @@ test("navigation waits for the frame but not its upload; submission waits for bo
   const reports = new Reports(api, { screenshots }, () => {});
   const frame = reports.signal("a", navigation);
   expect(captured).toBeFunction();
-  captured!();
+  captured!(true);
   await frame;
   const submission = reports.submit();
   expect(submitted).toBe(false);
@@ -306,17 +306,23 @@ describe("window focus", () => {
 test("a monitoring feature is reported when it stops and starts, not every time", async () => {
   const sent: unknown[] = [];
   const problems: unknown[] = [];
-  let status = 424;
+  // The upload always works; "skipped" is a visit that ended before the capture.
+  let capture: "taken" | "skipped" | "failed";
   const api = new ExamApi(async (request) => {
     if (request.kind === "event") sent.push(request.event);
-    return new Response(null, { status: request.kind === "screenshot" ? status : 204 });
+    if (request.kind === "screenshot") {
+      if (capture === "failed") return new Response(null, { status: 424 });
+      request.captured!(capture === "taken");
+    }
+    return new Response();
   });
   const reports = new Reports(api, { events: ["MonitoringStatus"], screenshots }, (...problem) =>
     problems.push(problem),
   );
-  for (status of [204, 424, 424, 204, 204]) {
+  for (capture of ["taken", "failed", "failed", "skipped", "taken", "taken"] as const) {
     await reports.signal("a", navigation);
     await Bun.sleep(0);
+    if (capture === "skipped") expect(sent).toHaveLength(1);
   }
   const event = { kind: "MonitoringStatus", component: "Screenshots", questionId: "a" };
   expect(sent).toMatchObject([

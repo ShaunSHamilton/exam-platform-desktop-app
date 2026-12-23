@@ -10,6 +10,7 @@ export class Draft {
   private timeout?: ReturnType<typeof setTimeout>;
   private failures = 0;
   private open = true;
+  private retryable = false;
 
   constructor(
     private readonly save: (answer: Answer) => Promise<void>,
@@ -24,6 +25,11 @@ export class Draft {
 
   reopen() {
     this.open = true;
+  }
+
+  /** Saves again after an outage, but not when the service refused the answer. */
+  reconnect() {
+    if (this.retryable) void this.flush();
   }
 
   change(answer: Answer) {
@@ -43,6 +49,7 @@ export class Draft {
     clearTimeout(this.timeout);
     if (this.writing) return this.writing;
     if (!this.pending) return true;
+    this.report("pending");
     this.writing = this.drain();
     return this.writing;
   }
@@ -59,7 +66,8 @@ export class Draft {
         } catch (error) {
           this.pending ??= answer;
           this.report("failed");
-          if (this.open && transient(error)) {
+          this.retryable = transient(error);
+          if (this.open && this.retryable) {
             const delay = Math.min(2000 * 2 ** this.failures++, 30_000);
             clearTimeout(this.timeout);
             this.timeout = setTimeout(() => void this.flush(), delay);

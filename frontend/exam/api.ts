@@ -9,7 +9,7 @@ export type ExamRequest =
   | { kind: "recording"; id: string; part: number }
   | { kind: "pass"; id: string; part: number }
   | { kind: "event"; event: ProctorEvent }
-  | { kind: "screenshot"; event: ProctorEvent; captured?: () => void }
+  | { kind: "screenshot"; event: ProctorEvent; captured?: (taken: boolean) => void }
   | { kind: "submit" };
 
 export type Transport = (request: ExamRequest, signal?: AbortSignal) => Promise<Response>;
@@ -77,7 +77,11 @@ export class ExamApi {
     await this.send({ kind: "pass", id, part });
   }
 
-  async report(kind: "event" | "screenshot", event: ProctorEvent, captured?: () => void) {
+  async report(
+    kind: "event" | "screenshot",
+    event: ProctorEvent,
+    captured?: (taken: boolean) => void,
+  ) {
     await this.send(kind === "event" ? { kind, event } : { kind, event, captured });
   }
 

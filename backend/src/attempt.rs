@@ -311,10 +311,15 @@ pub fn protection_works(app: AppHandle) -> bool {
 /// the timer starts.
 #[tauri::command]
 pub async fn check_screenshots(app: AppHandle, desktop: State<'_, Desktop>) -> Result<bool, ()> {
-    if !matches!(desktop.attempt.lock().await.view, View::Ready { .. }) {
-        return Err(());
-    }
-    Ok(proctoring::works(&app.state::<ExamShield>()).await)
+    let token = {
+        let attempt = desktop.attempt.lock().await;
+        if !matches!(attempt.view, View::Ready { .. }) {
+            return Err(());
+        }
+        attempt.token.clone().ok_or(())?
+    };
+    // Starting the exam replaces the token, which cancels a test that is still waiting.
+    Ok(proctoring::works(&app.state::<ExamShield>(), Some((&desktop, &token))).await)
 }
 
 /// Protection outlives the attempt until the page has removed the questions.
@@ -346,7 +351,9 @@ pub async fn start(
         return Err("Exam monitoring has changed. Review the settings before starting.");
     }
     updates.require(&app).await?;
-    if proctoring.requires_screenshots() && !proctoring::works(&app.state::<ExamShield>()).await {
+    if proctoring.requires_screenshots()
+        && !proctoring::works(&app.state::<ExamShield>(), None).await
+    {
         return Err(NO_SCREENSHOTS);
     }
     let token = attempt.token.as_deref().ok_or(INVALID)?;

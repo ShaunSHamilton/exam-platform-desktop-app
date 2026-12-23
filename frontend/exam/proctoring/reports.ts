@@ -67,9 +67,9 @@ export class Reports {
         return this.problem("lost", true);
       }
       const work = this.api
-        .report(kind, event, captured)
-        .then(() => {
-          if (kind === "screenshot") this.status(questionId, "Screenshots", true);
+        .report(kind, event, (taken) => {
+          if (taken) this.status(questionId, "Screenshots", true);
+          captured?.();
         })
         .catch((error: unknown) => {
           if (error instanceof ExamError && error.status === notCaptured) {

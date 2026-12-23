@@ -316,7 +316,7 @@ fn blank(frame: &RgbaImage) -> bool {
     pixels.all(|pixel| Some(pixel) == first)
 }
 
-pub(super) async fn works(shield: &ExamShield) -> bool {
+pub(super) async fn works(shield: &ExamShield, attempt: Option<(&Desktop, &str)>) -> bool {
     #[cfg(target_os = "macos")]
     if !permission::granted() {
         permission::request();
@@ -325,7 +325,7 @@ pub(super) async fn works(shield: &ExamShield) -> bool {
         max_width: 320,
         max_height: 320,
     };
-    capture(size, None, shield, None).await.is_ok()
+    capture(size, None, shield, attempt).await.is_ok()
 }
 
 /// Returns `None` when the candidate came back before the window they opened could be captured,
