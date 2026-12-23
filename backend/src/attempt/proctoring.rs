@@ -359,7 +359,16 @@ fn blank(frame: &RgbaImage) -> bool {
     pixels.all(|pixel| Some(pixel) == first)
 }
 
-pub(super) async fn works(shield: &ExamShield, attempt: Option<(&Desktop, &str)>) -> bool {
+/// One display with a plain background is fine. All of them plain means nothing was read.
+fn nothing_shown(frames: &[(i32, RgbaImage)]) -> bool {
+    frames.iter().all(|(_, frame)| blank(frame))
+}
+
+pub(super) async fn works(
+    policy: &Policy,
+    shield: &ExamShield,
+    attempt: Option<(&Desktop, &str)>,
+) -> bool {
     #[cfg(target_os = "macos")]
     if !permission::granted() {
         permission::request();
@@ -367,7 +376,10 @@ pub(super) async fn works(shield: &ExamShield, attempt: Option<(&Desktop, &str)>
     let size = Size {
         max_width: 320,
         max_height: 320,
-        all_displays: false,
+        all_displays: policy
+            .screenshots
+            .as_ref()
+            .is_some_and(|shots| shots.size.all_displays),
     };
     capture(size, None, shield, attempt).await.is_ok()
 }
@@ -450,14 +462,14 @@ async fn capture_once(
             .collect();
         drop(visible);
         let mut frames = frames.map_err(|err| err.to_string())?;
+        if nothing_shown(&frames) {
+            return Err("blank frame".into());
+        }
         let frame = if frames.len() == 1 {
             frames.remove(0).1
         } else {
             stitch(frames, size)
         };
-        if blank(&frame) {
-            return Err("blank frame".into());
-        }
         let shot = jpeg(frame, size).ok_or("could not encode")?;
         Ok(Some(shot))
     });
@@ -511,6 +523,16 @@ mod tests {
         assert_eq!(picture.get_pixel(0, 99)[0], 5);
         assert_eq!(picture.get_pixel(199, 49)[0], 9);
         assert_eq!(picture.get_pixel(199, 99)[3], 0);
+
+        let mut desktop = solid(100, 200, 0);
+        assert!(nothing_shown(&[
+            (0, desktop.clone()),
+            (100, solid(300, 100, 0))
+        ]));
+        desktop
+            .enumerate_pixels_mut()
+            .for_each(|(x, _, pixel)| pixel.0[1] = x as u8);
+        assert!(!nothing_shown(&[(0, desktop), (100, solid(300, 100, 0))]));
     }
 
     #[test]

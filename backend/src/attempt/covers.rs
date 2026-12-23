@@ -1,9 +1,17 @@
+use std::{
+    sync::{Arc, Mutex, PoisonError, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
 use tauri::{
     AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
 const PREFIX: &str = "cover-";
+const CHECK_EVERY: Duration = Duration::from_millis(1000);
+const MAX_MISSES: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Area {
@@ -110,17 +118,15 @@ impl Drop for Cover {
     }
 }
 
-/// Opaque windows on top of every display without the exam. They go away when dropped, and the
-/// system removes them if the app crashes.
 #[derive(Default)]
-pub(super) struct Covers {
+struct Covers {
     open: Vec<Cover>,
     next: usize,
 }
 
 impl Covers {
     /// Covers what needs it now and reports whether every other display is covered.
-    pub fn sync(&mut self, app: &AppHandle, exam: &WebviewWindow) -> tauri::Result<bool> {
+    fn sync(&mut self, app: &AppHandle, exam: &WebviewWindow) -> tauri::Result<bool> {
         let current = exam.current_monitor()?.or(exam.primary_monitor()?);
         let Some(current) = current.as_ref().map(Area::of) else {
             return Ok(false);
@@ -144,6 +150,65 @@ impl Covers {
             }
         }
         Ok(self.open.iter().all(Cover::covers))
+    }
+}
+
+/// A window that just opened takes a moment to reach its place, so one miss is not a failure.
+#[derive(Default)]
+struct Coverage {
+    covered: Option<bool>,
+    misses: u32,
+}
+
+impl Coverage {
+    fn record(&mut self, covered: bool) {
+        self.misses = if covered { 0 } else { self.misses + 1 };
+        if covered || self.misses >= MAX_MISSES {
+            self.covered = Some(covered);
+        }
+    }
+}
+
+/// Keeps opaque windows on top of every display without the exam, until this is dropped or the time
+/// is up. The system removes them if the app crashes.
+pub(super) struct Covering {
+    covered: Arc<Mutex<Option<bool>>>,
+    _running: mpsc::Sender<()>,
+}
+
+impl Covering {
+    /// Window calls wait for the main thread, so they get a thread that nothing else waits for.
+    pub fn start(app: &AppHandle, until: Instant) -> Self {
+        let covered = Arc::new(Mutex::new(None));
+        let (running, ended) = mpsc::channel();
+        let (app, status) = (app.clone(), Arc::clone(&covered));
+        thread::spawn(move || {
+            let mut covers = Covers::default();
+            let mut coverage = Coverage::default();
+            while let Some(left) = until.checked_duration_since(Instant::now())
+                && let Some(exam) = app.get_webview_window("main")
+            {
+                let result = covers.sync(&app, &exam);
+                if let Err(err) = &result {
+                    tracing::warn!(target: "proctoring", %err, "could not cover a display");
+                }
+                coverage.record(result.unwrap_or(false));
+                *status.lock().unwrap_or_else(PoisonError::into_inner) = coverage.covered;
+                let next = ended.recv_timeout(left.min(CHECK_EVERY));
+                if next != Err(mpsc::RecvTimeoutError::Timeout) {
+                    break;
+                }
+            }
+        });
+        Self {
+            covered,
+            _running: running,
+        }
+    }
+
+    /// Whether every other display was covered at the last check.
+    pub fn covered(&self) -> Option<bool> {
+        *self.covered.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -181,6 +246,20 @@ mod tests {
     fn mirrors_are_covered_once_and_never_over_the_exam() {
         let (exam, other) = (area(0, 1920), area(1920, 1920));
         assert_eq!(others(&[exam, exam, other, other], exam), [other]);
+    }
+
+    #[test]
+    fn only_a_display_that_stays_uncovered_is_a_failure() {
+        let mut coverage = Coverage::default();
+        let mut after = |covered| {
+            coverage.record(covered);
+            coverage.covered
+        };
+        assert_eq!(after(false), None);
+        assert_eq!(after(true), Some(true));
+        assert_eq!([after(false), after(false)], [Some(true); 2]);
+        assert_eq!(after(false), Some(false));
+        assert_eq!(after(true), Some(true));
     }
 
     #[test]

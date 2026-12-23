@@ -1,11 +1,9 @@
-use std::time::Instant;
-
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_opener::OpenerExt;
 
-use super::{Desktop, View};
+use super::Desktop;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,16 +91,12 @@ pub async fn check_displays(
         monitors[..i].iter().any(same)
     });
     let (count, mirrored) = connected().unwrap_or_default();
-    let mut attempt = desktop.attempt.lock().await;
-    let sitting = matches!(attempt.view, View::Exam { deadline, .. } if deadline > Instant::now());
-    let covered = if sitting && attempt.proctoring.cover_displays() {
-        let covered = attempt.covers.sync(&app, &window);
-        if let Err(err) = &covered {
-            tracing::warn!(target: "proctoring", %err, "could not cover a display");
-        }
-        Some(covered.unwrap_or(false))
-    } else {
-        None
+    let covered = {
+        let attempt = desktop.attempt.lock().await;
+        attempt
+            .covering
+            .as_ref()
+            .and_then(|covering| covering.covered())
     };
     Ok(Displays {
         count: count.max(monitors.len()),
