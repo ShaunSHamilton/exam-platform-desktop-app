@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ExamApi } from "./api";
+import { useConnection } from "./connection";
 import type { Paper } from "./model";
 
 export function LoadPaper({
@@ -12,6 +13,9 @@ export function LoadPaper({
   const [paper, setPaper] = useState<Paper>();
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
+  useConnection(() => {
+    if (error) setRetry((n) => n + 1);
+  });
 
   useEffect(() => {
     const controller = new AbortController();

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ExamApi } from "./api";
+import { useConnection } from "./connection";
 import { Draft, type SaveState } from "./draft";
 import { MediaContext, type CaptureState, type Playback } from "./media/player";
 import { completion, type Answer, type Delivery, type Paper, type Progress } from "./model";
 import { Navigator, type Statuses } from "./navigation";
 import { monitored, ProctoringControls } from "./proctoring/proctoring";
-import { Reports } from "./proctoring/reports";
+import { Reports, type Problem } from "./proctoring/reports";
 import { QuestionMarkdown } from "./questions/markdown";
 import { QuestionBody } from "./questions/question";
 import { Countdown } from "./time";
@@ -19,9 +20,13 @@ type SittingProps = {
 };
 
 export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
-  const [reportError, setReportError] = useState(false);
+  const online = useConnection();
+  const [problems, setProblems] = useState<Partial<Record<Problem, boolean>>>({});
   const [reports] = useState(
-    () => new Reports(api, paper.proctoring ?? {}, () => setReportError(true)),
+    () =>
+      new Reports(api, paper.proctoring ?? {}, (problem, active) =>
+        setProblems((previous) => ({ ...previous, [problem]: active })),
+      ),
   );
   const [statuses, setStatuses] = useState<Statuses>(paper.statuses ?? {});
   const [expired, setExpired] = useState(false);
@@ -38,9 +43,20 @@ export function ExamSession({ api, paper, deadline, onFinish }: SittingProps) {
           <Countdown deadline={deadline} onExpire={setExpired} />
           {monitoring && <ProctoringControls reports={reports} questionId={id} />}
         </div>
-        {reportError && (
+        {!online && (
+          <p className="report-error" role="alert">
+            You’re offline. Stay on this question and keep this app open. The timer is still
+            running, and your answer saves when you reconnect.
+          </p>
+        )}
+        {problems.lost && (
           <p className="report-error" role="alert">
             Some monitoring data could not be sent. You can continue the exam.
+          </p>
+        )}
+        {problems.screenshots && (
+          <p className="report-error" role="alert">
+            Screenshots are not working. You can continue the exam.
           </p>
         )}
       </header>
@@ -114,6 +130,7 @@ function Page({
 
   useEffect(() => {
     const controller = new AbortController();
+    draft.reopen();
     setError("");
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
@@ -130,9 +147,13 @@ function Page({
     });
     return () => {
       controller.abort();
-      void draft.flush();
+      draft.close();
     };
   }, [api, id, draft, retry]);
+  useConnection(() => {
+    if (!delivery) setRetry((n) => n + 1);
+    draft.reconnect();
+  });
   const item = delivery?.item;
   useEffect(() => {
     if (item) heading.current?.focus({ preventScroll: true });

@@ -22,7 +22,7 @@ export const liveApi = new ExamApi(async (request) => {
       operation.kind === "screenshot" && operation.captured
         ? {
             operation: { kind: operation.kind, event: operation.event },
-            captured: new Channel<void>(operation.captured),
+            captured: new Channel<boolean>(operation.captured),
           }
         : { operation };
     const reply = await invoke<Reply>("deliver", args);

@@ -3,6 +3,7 @@ import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FacePresence } from "../frontend/exam/proctoring/face";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
+import { watchSuspend } from "../frontend/exam/proctoring/wait";
 import { restrictedKey, watchInput } from "../frontend/exam/proctoring/input";
 import { jitter } from "../frontend/exam/proctoring/proctoring";
 import { Reports } from "../frontend/exam/proctoring/reports";
@@ -107,7 +108,7 @@ test("submission waits for pending reports, even on failure, and suspends new on
 
 test("navigation waits for the frame but not its upload; submission waits for both", async () => {
   const upload = Promise.withResolvers<Response>();
-  let captured: (() => void) | undefined;
+  let captured: ((taken: boolean) => void) | undefined;
   let submitted = false;
   const api = new ExamApi(async (request) => {
     if (request.kind === "screenshot") {
@@ -120,7 +121,7 @@ test("navigation waits for the frame but not its upload; submission waits for bo
   const reports = new Reports(api, { screenshots }, () => {});
   const frame = reports.signal("a", navigation);
   expect(captured).toBeFunction();
-  captured!();
+  captured!(true);
   await frame;
   const submission = reports.submit();
   expect(submitted).toBe(false);
@@ -300,6 +301,58 @@ describe("window focus", () => {
     await away();
     expect(seen).toEqual([false]);
   });
+});
+
+test("a monitoring feature is reported when it stops and starts, not every time", async () => {
+  const sent: unknown[] = [];
+  const problems: unknown[] = [];
+  // The upload always works; "skipped" is a visit that ended before the capture.
+  let capture: "taken" | "skipped" | "failed";
+  const api = new ExamApi(async (request) => {
+    if (request.kind === "event") sent.push(request.event);
+    if (request.kind === "screenshot") {
+      if (capture === "failed") return new Response(null, { status: 424 });
+      request.captured!(capture === "taken");
+    }
+    return new Response();
+  });
+  const reports = new Reports(api, { events: ["MonitoringStatus"], screenshots }, (...problem) =>
+    problems.push(problem),
+  );
+  for (capture of ["taken", "failed", "failed", "skipped", "taken", "taken"] as const) {
+    await reports.signal("a", navigation);
+    await Bun.sleep(0);
+    if (capture === "skipped") expect(sent).toHaveLength(1);
+  }
+  const event = { kind: "MonitoringStatus", component: "Screenshots", questionId: "a" };
+  expect(sent).toMatchObject([
+    { ...event, working: false },
+    { ...event, working: true },
+  ]);
+  expect(problems).toEqual([
+    ["screenshots", true],
+    ["screenshots", false],
+  ]);
+  reports.status("a", "Camera", true);
+  expect(sent).toHaveLength(2);
+});
+
+test("a computer that slept is reported once with the missed time", async () => {
+  let time = 0;
+  const beats: (() => void)[] = [];
+  const missed: number[] = [];
+  const stop = watchSuspend(
+    () => new Promise((beat) => beats.push(beat)),
+    (ms) => missed.push(ms),
+    () => time,
+  );
+  for (const elapsed of [5_000, 9_000, 605_000, 5_000]) {
+    time += elapsed;
+    beats.pop()!();
+    await Bun.sleep(0);
+  }
+  expect(missed).toEqual([600_000]);
+  stop();
 });
 
 test("repeat captures while away send a screenshot without another event", async () => {

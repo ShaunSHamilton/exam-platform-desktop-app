@@ -1,5 +1,11 @@
-import type { ExamApi } from "../api";
-import type { Proctoring, ProctorSignal } from "../model";
+import { ExamError, notCaptured, type ExamApi } from "../api";
+import type { Monitor, Proctoring, ProctorSignal } from "../model";
+
+const maxPending = 200;
+const captureWaitMs = 2_000;
+const finalWaitMs = 10_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 type Trigger = ProctorSignal["kind"];
 
@@ -30,27 +36,46 @@ export function watches(config: Proctoring, trigger: Trigger) {
   return sendsEvent(config, trigger) || takesScreenshot(config, trigger);
 }
 
+export type Problem = "lost" | "screenshots";
+
 export class Reports {
   private pending = new Set<Promise<void>>();
   private finishing = false;
+  private broken = new Set<Monitor>();
 
   constructor(
     private readonly api: ExamApi,
     readonly config: Proctoring,
-    private readonly failed: () => void,
+    private readonly problem: (problem: Problem, active: boolean) => void,
   ) {}
+
+  /** Reports a monitoring feature only when it stops or starts working. */
+  status(questionId: string, component: Monitor, working: boolean) {
+    if (this.broken.has(component) !== working) return;
+    if (working) this.broken.delete(component);
+    else this.broken.add(component);
+    if (component === "Screenshots") this.problem("screenshots", !working);
+    void this.signal(questionId, { kind: "MonitoringStatus", component, working });
+  }
 
   signal(questionId: string, signal: ProctorSignal, screenshotOnly = false) {
     if (this.finishing) return;
     const event = { questionId, at: Date.now(), ...signal };
     const send = (kind: "event" | "screenshot", captured?: () => void) => {
-      if (this.pending.size >= 12) {
+      if (this.pending.size >= maxPending) {
         captured?.();
-        return this.failed();
+        return this.problem("lost", true);
       }
       const work = this.api
-        .report(kind, event, captured)
-        .catch(this.failed)
+        .report(kind, event, (taken) => {
+          if (taken) this.status(questionId, "Screenshots", true);
+          captured?.();
+        })
+        .catch((error: unknown) => {
+          if (error instanceof ExamError && error.status === notCaptured) {
+            this.status(questionId, "Screenshots", false);
+          } else this.problem("lost", true);
+        })
         .finally(() => {
           captured?.();
           this.pending.delete(work);
@@ -60,7 +85,8 @@ export class Reports {
     if (!screenshotOnly && sendsEvent(this.config, signal.kind)) send("event");
     if (takesScreenshot(this.config, signal.kind)) {
       if (signal.kind === "QuestionSubmission" || signal.kind === "QuestionNavigation") {
-        return new Promise<void>((captured) => send("screenshot", captured));
+        const captured = new Promise<void>((done) => send("screenshot", done));
+        return Promise.race([captured, pause(captureWaitMs)]);
       }
       send("screenshot");
     }
@@ -69,7 +95,8 @@ export class Reports {
   async submit() {
     this.finishing = true;
     try {
-      await Promise.all(this.pending);
+      // During an outage reports can wait longer than the candidate should.
+      await Promise.race([Promise.all(this.pending), pause(finalWaitMs)]);
       await this.api.submit();
     } catch (error) {
       this.finishing = false;

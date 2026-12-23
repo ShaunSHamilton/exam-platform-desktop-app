@@ -3,6 +3,8 @@ use std::{
     time::Duration,
 };
 
+use tauri::Emitter;
+
 const ACK: Duration = Duration::from_secs(1);
 const TRIES: usize = 3;
 
@@ -10,6 +12,7 @@ const TRIES: usize = 3;
 struct State {
     protected: bool,
     captures: usize,
+    broken: bool,
 }
 
 /// Keeps the exam window out of other apps' captures, except while this app reads the screen.
@@ -29,6 +32,7 @@ pub(super) trait Surface: Send + Sync + 'static {
     fn protect(&self, on: bool) -> bool;
     /// Blocks until the screen shows the last change.
     fn composited(&self);
+    fn report(&self, working: bool);
 }
 
 impl<W: Surface> Clone for Shield<W> {
@@ -67,6 +71,11 @@ impl<W: Surface> Shield<W> {
             if !applied {
                 tracing::error!(on, "could not change exam window protection");
             }
+            // Failing to lift protection only costs a screenshot, which is reported as such.
+            if on {
+                lock(&inner.state).broken = !applied;
+                inner.surface.report(applied);
+            }
             if let Some(visible) = visible {
                 let _ = visible.send(applied && !on);
             }
@@ -74,6 +83,10 @@ impl<W: Surface> Shield<W> {
         if !queued {
             tracing::error!("could not reach the exam window");
         }
+    }
+
+    pub fn works(&self) -> bool {
+        !lock(&self.0.state).broken
     }
 
     pub fn lease(&self) -> Lease<W> {
@@ -145,6 +158,10 @@ impl<W: Surface> Drop for Lease<W> {
 pub(super) struct ExamWindow(pub tauri::WebviewWindow);
 
 impl Surface for ExamWindow {
+    fn report(&self, working: bool) {
+        let _ = self.0.emit("protection-changed", working);
+    }
+
     fn queue(&self, task: Task) -> bool {
         self.0.run_on_main_thread(task).is_ok()
     }
@@ -185,6 +202,7 @@ mod tests {
         /// Holds tasks back while the window thread is busy.
         busy: Mutex<Option<Vec<Task>>>,
         broken: std::sync::atomic::AtomicBool,
+        reported: Mutex<Vec<bool>>,
     }
 
     impl Surface for Arc<Window> {
@@ -196,13 +214,16 @@ mod tests {
             true
         }
         fn protect(&self, on: bool) -> bool {
-            let works = !self.broken.load(std::sync::atomic::Ordering::Relaxed);
+            let works = !on || !self.broken.load(std::sync::atomic::Ordering::Relaxed);
             if works {
                 lock(&self.changes).push(on);
             }
             works
         }
         fn composited(&self) {}
+        fn report(&self, working: bool) {
+            lock(&self.reported).push(working);
+        }
     }
 
     impl Window {
@@ -266,13 +287,18 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_stays_hidden_is_not_captured() {
+    fn failing_to_restore_protection_is_never_reported_as_a_recovery() {
         let (shield, window) = shield();
         shield.protect(true);
+        assert!(shield.works());
         window
             .broken
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(!shield.lease().lower());
+        for _ in 0..2 {
+            assert!(shield.lease().lower());
+        }
+        assert!(!shield.works());
+        assert_eq!(*lock(&window.reported), [true, false, false]);
     }
 
     #[test]

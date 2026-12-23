@@ -1,13 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { availableMonitors, currentMonitor, primaryMonitor } from "@tauri-apps/api/window";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
-export function Displays({ allowDisable }: { allowDisable: boolean }) {
+export function Displays({
+  allowDisable,
+  onStatus,
+}: {
+  allowDisable: boolean;
+  onStatus: (working: boolean) => void;
+}) {
   const [count, setCount] = useState<number>();
   const [options, setOptions] = useState<string[]>([]);
   const [disabled, setDisabled] = useState(false);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const status = useEffectEvent(onStatus);
 
   useEffect(() => {
     let stopped = false;
@@ -30,8 +37,11 @@ export function Displays({ allowDisable }: { allowDisable: boolean }) {
         if (stopped) return;
         setCount(monitors.length);
         setOptions(names);
+        status(monitors.length > 0);
       } catch {
-        if (!stopped) setCount(0);
+        if (stopped) return;
+        setCount(0);
+        status(false);
       }
       if (!stopped) timer = window.setTimeout(check, 3000);
     }

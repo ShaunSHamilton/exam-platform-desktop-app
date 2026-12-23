@@ -9,7 +9,7 @@ export type ExamRequest =
   | { kind: "recording"; id: string; part: number }
   | { kind: "pass"; id: string; part: number }
   | { kind: "event"; event: ProctorEvent }
-  | { kind: "screenshot"; event: ProctorEvent; captured?: () => void }
+  | { kind: "screenshot"; event: ProctorEvent; captured?: (taken: boolean) => void }
   | { kind: "submit" };
 
 export type Transport = (request: ExamRequest, signal?: AbortSignal) => Promise<Response>;
@@ -18,6 +18,17 @@ export class ExamError extends Error {
   constructor(readonly status: number) {
     super(`Exam request failed (${status})`);
   }
+}
+
+/** No response arrived at all. */
+export const unreachable = 0;
+/** The app could not read the screen, so there was nothing to send. */
+export const notCaptured = 424;
+
+export function transient(error: unknown) {
+  return (
+    error instanceof ExamError && [unreachable, 408, 500, 502, 503, 504].includes(error.status)
+  );
 }
 
 export class ExamApi {
@@ -66,7 +77,11 @@ export class ExamApi {
     await this.send({ kind: "pass", id, part });
   }
 
-  async report(kind: "event" | "screenshot", event: ProctorEvent, captured?: () => void) {
+  async report(
+    kind: "event" | "screenshot",
+    event: ProctorEvent,
+    captured?: (taken: boolean) => void,
+  ) {
     await this.send(kind === "event" ? { kind, event } : { kind, event, captured });
   }
 
