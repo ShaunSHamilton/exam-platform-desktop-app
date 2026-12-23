@@ -8,6 +8,7 @@ import { Camera } from "./camera";
 import { Displays } from "./displays";
 import { FocusWatch } from "./focus";
 import { watchInput } from "./input";
+import { SoftwareNotice, SoftwareWatch } from "./software";
 import { nativeWait, repeat, watchSuspend } from "./wait";
 import { Reports, sendsEvent, takesScreenshot, watches } from "./reports";
 
@@ -23,6 +24,7 @@ const labels: Record<ProctorSignal["kind"], string> = {
   Suspended: "the computer sleeping or pausing the app",
   MonitoringStatus: "monitoring features that stop or start working",
   Displays: "several or mirrored displays, and changes to them",
+  Software: "names of software the app looks for, when it starts or stops",
 };
 const triggers = Object.keys(labels) as ProctorSignal["kind"][];
 
@@ -48,6 +50,7 @@ export function monitored(config: Proctoring) {
     config.monitors ||
     config.restrictedInput ||
     config.contentProtection === true ||
+    config.software ||
     triggers.some((trigger) => takesScreenshot(config, trigger)),
   );
 }
@@ -101,6 +104,7 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
         {config.focusedApp === true && watches(config, "WindowFocus") && (
           <li>If you switch to another app, the exam service receives its name.</li>
         )}
+        {config.software && <SoftwareNotice settings={config.software} />}
         {config.contentProtection === true && (
           <li>
             Where your system supports it, the exam window is hidden from screen recording and
@@ -299,6 +303,12 @@ export function ProctoringControls({
               reports.signal(questionId, { kind: "Displays", count, mirrored })
             }
             onStatus={(working) => status("Displays", working)}
+          />
+        )}
+        {config.software && (
+          <SoftwareWatch
+            onChange={(change) => reports.signal(questionId, { kind: "Software", ...change })}
+            onStatus={(working) => status("Software", working)}
           />
         )}
       </div>

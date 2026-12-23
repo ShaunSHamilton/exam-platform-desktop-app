@@ -13,6 +13,7 @@ use tokio::sync::Semaphore;
 use super::{
     Desktop, ExamShield,
     foreground::{self, Foreground},
+    software,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -28,6 +29,7 @@ pub(super) enum Trigger {
     Suspended,
     MonitoringStatus,
     Displays,
+    Software,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -38,6 +40,7 @@ enum Component {
     Displays,
     Camera,
     FaceDetection,
+    Software,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,6 +90,11 @@ enum Details {
         count: u32,
         mirrored: bool,
     },
+    Software {
+        category: software::Category,
+        app: String,
+        running: bool,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,6 +134,7 @@ impl Event {
             Details::Suspended { .. } => Trigger::Suspended,
             Details::MonitoringStatus { .. } => Trigger::MonitoringStatus,
             Details::Displays { .. } => Trigger::Displays,
+            Details::Software { .. } => Trigger::Software,
         }
     }
 }
@@ -182,6 +191,8 @@ pub struct Policy {
     pub(super) focused_app: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) content_protection: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) software: Option<software::Policy>,
 }
 
 impl Policy {
@@ -208,6 +219,13 @@ impl Policy {
         {
             return Err(StatusCode::BAD_GATEWAY);
         }
+        if policy
+            .software
+            .as_ref()
+            .is_some_and(|software| !software.valid())
+        {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
         Ok(policy)
     }
 
@@ -226,6 +244,7 @@ impl Policy {
             Trigger::FaceLost => self.face_detection,
             Trigger::RestrictedInput => self.restricted_input.is_some(),
             Trigger::Displays => self.monitors.is_some(),
+            Trigger::Software => self.software.is_some(),
             Trigger::Interval => self
                 .screenshots
                 .as_ref()

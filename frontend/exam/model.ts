@@ -9,14 +9,27 @@ export type ProctorSignal =
   | { kind: "ConnectionLost"; offlineMs: number }
   | { kind: "Suspended"; durationMs: number }
   | { kind: "MonitoringStatus"; component: Monitor; working: boolean }
-  | { kind: "Displays"; count: number; mirrored: boolean };
+  | { kind: "Displays"; count: number; mirrored: boolean }
+  | ({ kind: "Software"; running: boolean } & FoundSoftware);
+export type FoundSoftware = { category: SoftwareCategory; app: string };
+export type SoftwareCategory =
+  | "Meeting"
+  | "Chat"
+  | "Recording"
+  | "RemoteControl"
+  | "Assistant"
+  | "HiddenWindow"
+  | "VirtualMachine"
+  | "RemoteSession"
+  | "Other";
 export type Monitor =
   | "Screenshots"
   | "ExamWindow"
   | "ContentProtection"
   | "Displays"
   | "Camera"
-  | "FaceDetection";
+  | "FaceDetection"
+  | "Software";
 export type RestrictedInput = "Copy" | "Cut" | "Paste" | "ContextMenu" | "Print" | "PrintScreen";
 export type ProctorEvent = ProctorSignal & { questionId: string; at: number };
 export type Proctoring = {
@@ -36,6 +49,7 @@ export type Proctoring = {
   restrictedInput?: "Detect" | "Block";
   focusedApp?: boolean;
   contentProtection?: boolean;
+  software?: { watch: SoftwareCategory[]; apps?: string[]; mustClose?: boolean };
 };
 
 export type Section = { title: string; ids: string[] };

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     sync::atomic::AtomicUsize,
     time::{Duration, Instant},
 };
@@ -18,6 +19,7 @@ mod foreground;
 pub mod link;
 mod proctoring;
 mod shield;
+pub mod software;
 
 const UNAVAILABLE: &str = "Could not reach the exam service. Try again.";
 const INVALID: &str = "Connection expired. Reconnect from the web app.";
@@ -27,6 +29,7 @@ const REDEEMED: &str = "Launch code expired or already used. Reconnect from the 
 const IN_PROGRESS: &str = "An exam is already in progress.";
 const NO_SCREENSHOTS: &str =
     "This exam needs screenshots, and they do not work on this computer. Fix this, then try again.";
+const CLOSE_APPS: &str = "Close the apps listed below, then try again.";
 const SUBMISSION_GRACE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Deserialize)]
@@ -355,6 +358,14 @@ pub async fn start(
         return Err("Exam monitoring has changed. Review the settings before starting.");
     }
     updates.require(&app).await?;
+    if let Some(software) = proctoring
+        .software
+        .clone()
+        .filter(|software| software.must_close)
+        && software::running(software).await != Ok(BTreeSet::new())
+    {
+        return Err(CLOSE_APPS);
+    }
     if proctoring.requires_screenshots()
         && !proctoring::works(&proctoring, &app.state::<ExamShield>(), None).await
     {

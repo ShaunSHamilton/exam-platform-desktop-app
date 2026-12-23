@@ -17,6 +17,8 @@ function detects(config: Proctoring, trigger: Trigger) {
       return config.restrictedInput !== undefined;
     case "Displays":
       return config.monitors !== undefined;
+    case "Software":
+      return config.software !== undefined;
     case "Interval":
       return config.screenshots?.intervalSeconds !== undefined;
     default:
