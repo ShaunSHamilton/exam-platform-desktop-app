@@ -30,7 +30,7 @@ export async function watchFaces(
         const problem = picture.next(frame, performance.now());
         const faces = await detector.faces(frame);
         if (signal.aborted) return;
-        onSample({ faces, full: detector.full, problem });
+        if (faces !== undefined) onSample({ faces, full: detector.full, problem });
       } else onSample({ faces: 0, full: detector.full });
       await wait(everyMs);
     }

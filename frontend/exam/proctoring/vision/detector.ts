@@ -7,7 +7,8 @@ const answerMs = 10_000;
 export type Detector = {
   /** False when only the presence of a face can be told, not how many there are. */
   full: boolean;
-  faces(frame: ImageData): Promise<number>;
+  /** Nothing when this picture could not be checked. */
+  faces(frame: ImageData): Promise<number | undefined>;
   close(): void;
 };
 
@@ -57,9 +58,37 @@ async function openBasic(): Promise<Detector> {
   };
 }
 
-/** Old systems cannot run the model. They get a simple check for one face instead. */
-export const openDetector = () =>
-  openModel().catch((error: unknown) => {
+const open = { model: openModel, basic: openBasic };
+
+/**
+ * Old systems cannot run the model, and it can fail later too. A simple check for one face takes
+ * over then.
+ */
+export async function openDetector({ model, basic } = open): Promise<Detector> {
+  const fallBack = (error: unknown) => {
     console.warn("Using the basic face check.", error);
-    return openBasic();
-  });
+    return basic();
+  };
+  let current = await model().catch(fallBack);
+  let closed = false;
+  return {
+    get full() {
+      return current.full;
+    },
+    async faces(frame) {
+      // The model takes the picture with it, so the basic check starts with the next one.
+      if (!current.full) return current.faces(frame);
+      return current.faces(frame).catch(async (error: unknown) => {
+        if (closed) return 0;
+        current.close();
+        current = await fallBack(error);
+        if (closed) current.close();
+        return undefined;
+      });
+    },
+    close() {
+      closed = true;
+      current.close();
+    },
+  };
+}

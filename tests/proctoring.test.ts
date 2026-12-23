@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FaceWatch, PictureWatch, isVirtualCamera } from "../frontend/exam/proctoring/vision/watch";
-import { isLocal } from "../frontend/exam/proctoring/vision/offline";
+import { openDetector } from "../frontend/exam/proctoring/vision/detector";
+import { goOffline } from "../frontend/exam/proctoring/vision/offline";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
 import { SoftwareChanges } from "../frontend/exam/proctoring/software";
 import { DisplayChanges } from "../frontend/exam/proctoring/displays";
@@ -83,6 +84,11 @@ test("a face that never shows up is reported too, but later", () => {
   expect(watchFaces(repeated(0, 20))).toEqual([[10, { kind: "FaceLost" }]]);
   const watch = new FaceWatch();
   expect([watch.end(0), watch.end(500)]).toEqual([[{ kind: "FaceLost" }], []]);
+  // The camera works again after a retry.
+  expect([watch.next(1, 4000), watch.next(1, 5000)]).toEqual([
+    [],
+    [{ kind: "FaceReturned", absentMs: 4000 }],
+  ]);
 });
 
 test("more than one face is reported once until the candidate is alone again", () => {
@@ -135,21 +141,59 @@ test("virtual cameras are recognized by name, and phones and webcams are not", (
   expect(real.map(isVirtualCamera)).toEqual([false, false, false, false]);
 });
 
-test("the face model can only reach files of this app", () => {
-  const page = (address: string) => {
-    const { href, protocol, host } = new URL(address);
-    return { href, protocol, host };
-  };
-  const app = page("tauri://localhost/assets/worker.js");
-  expect(isLocal("/proctoring/face_landmarker.task", app)).toBe(true);
-  expect(isLocal("vision.wasm", page("http://tauri.localhost/assets/worker.js"))).toBe(true);
-  for (const address of [
-    "https://odml.pa.googleapis.com/v1/log",
-    "http://localhost/log",
-    "tauri://elsewhere/",
-  ]) {
-    expect(isLocal(address, app)).toBe(false);
+test("the face model can only reach files of this app", async () => {
+  const reached: string[] = [];
+  const scope = {
+    location: new URL("tauri://localhost/assets/worker.js"),
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      reached.push(`${String(input)} ${init?.redirect}`);
+      return new Response();
+    },
+    XMLHttpRequest: class {},
+    WebSocket: class {},
+  } as Parameters<typeof goOffline>[0] & { [name: string]: unknown };
+  goOffline(scope, async (url) => {
+    reached.push(url);
+    return { default: "factory" };
+  });
+  await scope.fetch("/proctoring/face_landmarker.task", { redirect: "follow" });
+  await scope.import!("/assets/vision.js");
+  expect(scope.ModuleFactory).toBe("factory");
+  for (const address of ["https://example.com/log", "http://localhost/log", "tauri://elsewhere/"]) {
+    expect(scope.fetch(address)).rejects.toThrow("Blocked");
+    expect(scope.fetch(new URL(address))).rejects.toThrow("Blocked");
+    expect(scope.import!(address)).rejects.toThrow("Blocked");
   }
+  expect(reached).toEqual(["/proctoring/face_landmarker.task error", "/assets/vision.js"]);
+  expect([scope.XMLHttpRequest, scope.WebSocket]).toEqual([undefined, undefined]);
+});
+
+test("the basic face check takes over when the model fails, at once or later", async () => {
+  const closed: string[] = [];
+  const frame = {} as ImageData;
+  const basic = async () => ({
+    full: false,
+    faces: async () => 1,
+    close: () => void closed.push("basic"),
+  });
+  const missing = await openDetector({ model: () => Promise.reject(new Error("no SIMD")), basic });
+  expect([missing.full, await missing.faces(frame)]).toEqual([false, 1]);
+  let works = true;
+  const model = async () => ({
+    full: true,
+    faces: async () => {
+      if (!works) throw new Error("too slow");
+      return 2;
+    },
+    close: () => void closed.push("model"),
+  });
+  const detector = await openDetector({ model, basic });
+  expect([detector.full, await detector.faces(frame)]).toEqual([true, 2]);
+  works = false;
+  expect(await detector.faces(frame)).toBeUndefined();
+  expect([detector.full, await detector.faces(frame)]).toEqual([false, 1]);
+  detector.close();
+  expect(closed).toEqual(["model", "basic"]);
 });
 
 test("submission waits for pending reports, even on failure, and suspends new ones", async () => {

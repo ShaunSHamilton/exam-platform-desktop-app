@@ -7,13 +7,19 @@ import { nativeWait } from "./wait";
 export type CameraSettings = {
   preview: boolean;
   faces: boolean;
+  several: boolean;
   virtual?: Proctoring["virtualCamera"];
 };
 
 export function cameraSettings(config: Proctoring): CameraSettings | undefined {
   const faces = config.faceDetection === true || config.multipleFaces === true;
   if (config.webcam !== true && !faces) return;
-  return { preview: config.webcam === true, faces, virtual: config.virtualCamera };
+  return {
+    preview: config.webcam === true,
+    faces,
+    several: config.multipleFaces === true,
+    virtual: config.virtualCamera,
+  };
 }
 
 const open = (deviceId?: string) =>
@@ -23,6 +29,8 @@ const open = (deviceId?: string) =>
   });
 const close = (stream?: MediaStream) => stream?.getTracks().forEach((track) => track.stop());
 
+const onlyVirtual = new Error("Virtual cameras are not allowed. Connect another camera.");
+
 /** Opens the default camera, or the first real one if that is only software. */
 async function openCamera(virtual: CameraSettings["virtual"], onVirtual: (name: string) => void) {
   const stream = await open();
@@ -30,12 +38,19 @@ async function openCamera(virtual: CameraSettings["virtual"], onVirtual: (name: 
   if (!virtual || !isVirtualCamera(name)) return stream;
   onVirtual(name);
   if (virtual === "Detect") return stream;
-  close(stream);
-  // Names are only readable once access was given, so this cannot come first.
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  const real = devices.find(({ kind, label }) => kind === "videoinput" && !isVirtualCamera(label));
-  if (!real) throw new Error("Virtual cameras are not allowed. Connect another camera.");
-  return open(real.deviceId);
+  try {
+    // Names can only be read while a camera is open.
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const real = devices.find(
+      ({ kind, label }) => kind === "videoinput" && label && !isVirtualCamera(label),
+    );
+    const replacement = real && (await open(real.deviceId));
+    if (replacement && !isVirtualCamera(replacement.getVideoTracks()[0]!.label)) return replacement;
+    close(replacement);
+  } finally {
+    close(stream);
+  }
+  throw onlyVirtual;
 }
 
 function describe({ faces, problem }: Sample) {
@@ -46,7 +61,7 @@ function describe({ faces, problem }: Sample) {
 }
 
 export function Camera({
-  settings: { preview, faces, virtual },
+  settings: { preview, faces, several, virtual },
   onSignal,
   onStatus,
 }: {
@@ -58,6 +73,9 @@ export function Camera({
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("Starting camera…");
+  const [full, setFull] = useState(true);
+  // Kept when the camera restarts, so that a face that comes back is still noticed.
+  const [watch] = useState(() => new FaceWatch());
   const signals = useEffectEvent((found: ProctorSignal[]) =>
     found.forEach((signal) => onSignal?.(signal)),
   );
@@ -69,7 +87,6 @@ export function Camera({
     const player = video.current!;
     const controller = new AbortController();
     const { signal } = controller;
-    const watch = new FaceWatch();
     let stream: MediaStream | undefined;
     function stop() {
       controller.abort();
@@ -100,10 +117,11 @@ export function Camera({
       report("Camera", true);
       if (!faces) return;
       await watchFaces(player, signal, nativeWait, (sample) => {
-        const { full, problem } = sample;
+        const { problem } = sample;
         const visible = track.muted ? 0 : sample.faces;
         report("FaceDetection", true);
-        report("FaceModel", full);
+        report("FaceModel", sample.full);
+        setFull(sample.full);
         report("Camera", problem === undefined);
         setStatus(describe({ ...sample, faces: visible }));
         signals(watch.next(visible, performance.now()));
@@ -112,12 +130,11 @@ export function Camera({
     queueMicrotask(() => {
       if (signal.aborted) return;
       void start().catch((cause: unknown) => {
-        const refused = cause instanceof DOMException || !(cause instanceof Error);
-        fail(refused ? "Check camera access." : cause.message);
+        fail(cause === onlyVirtual ? onlyVirtual.message : "Check camera access.");
       });
     });
     return stop;
-  }, [faces, virtual, retry]);
+  }, [faces, virtual, retry, watch]);
 
   return (
     <div className="camera">
@@ -133,7 +150,10 @@ export function Camera({
           {error} <button onClick={() => setRetry(retry + 1)}>Retry</button>
         </span>
       ) : (
-        <span role="status">{status}</span>
+        <span role="status">
+          {status}
+          {several && !full && ". This computer can only check for one face."}
+        </span>
       )}
     </div>
   );
