@@ -29,6 +29,8 @@ const open = (deviceId?: string) =>
   });
 const close = (stream?: MediaStream) => stream?.getTracks().forEach((track) => track.stop());
 
+/** The system may ask the candidate first, and they may not answer. */
+const askingMs = 15_000;
 const onlyVirtual = new Error("Virtual cameras are not allowed. Connect another camera.");
 
 /** Opens the default camera, or the first real one that works if that is only software. */
@@ -107,7 +109,9 @@ export function Camera({
     const controller = new AbortController();
     const { signal } = controller;
     let stream: MediaStream | undefined;
+    let asking: ReturnType<typeof setTimeout> | undefined;
     function stop() {
+      clearTimeout(asking);
       controller.abort();
       close(stream);
       player.srcObject = null;
@@ -122,9 +126,14 @@ export function Camera({
     async function start() {
       setError("");
       setStatus("Starting camera…");
+      asking = setTimeout(() => {
+        setStatus("Allow this app to use your camera.");
+        report("Camera", false);
+      }, askingMs);
       stream = await openCamera(virtual, signal, (name) =>
         signals([{ kind: "VirtualCamera", name, blocked: virtual === "Block" }]),
       );
+      clearTimeout(asking);
       const track = stream.getVideoTracks()[0]!;
       track.addEventListener("ended", () => fail("Camera disconnected."), { signal });
       player.srcObject = stream;
