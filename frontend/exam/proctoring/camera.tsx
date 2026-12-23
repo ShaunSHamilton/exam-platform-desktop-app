@@ -31,8 +31,11 @@ const close = (stream?: MediaStream) => stream?.getTracks().forEach((track) => t
 
 const onlyVirtual = new Error("Virtual cameras are not allowed. Connect another camera.");
 
-/** Opens the default camera, or the first real one if that is only software. */
-async function openCamera(virtual: CameraSettings["virtual"], onVirtual: (name: string) => void) {
+/** Opens the default camera, or the first real one that works if that is only software. */
+export async function openCamera(
+  virtual: CameraSettings["virtual"],
+  onVirtual: (name: string) => void,
+) {
   const stream = await open();
   const name = stream.getVideoTracks()[0]!.label;
   if (!virtual || !isVirtualCamera(name)) return stream;
@@ -41,12 +44,12 @@ async function openCamera(virtual: CameraSettings["virtual"], onVirtual: (name: 
   try {
     // Names can only be read while a camera is open.
     const devices = await navigator.mediaDevices.enumerateDevices();
-    const real = devices.find(
-      ({ kind, label }) => kind === "videoinput" && label && !isVirtualCamera(label),
-    );
-    const replacement = real && (await open(real.deviceId));
-    if (replacement && !isVirtualCamera(replacement.getVideoTracks()[0]!.label)) return replacement;
-    close(replacement);
+    for (const { kind, label, deviceId } of devices) {
+      if (kind !== "videoinput" || !deviceId || !label || isVirtualCamera(label)) continue;
+      const real = await open(deviceId).catch(() => undefined);
+      if (real && !isVirtualCamera(real.getVideoTracks()[0]!.label)) return real;
+      close(real);
+    }
   } finally {
     close(stream);
   }
@@ -120,7 +123,7 @@ export function Camera({
         const { problem } = sample;
         const visible = track.muted ? 0 : sample.faces;
         report("FaceDetection", true);
-        report("FaceModel", sample.full);
+        if (several) report("FaceModel", sample.full);
         setFull(sample.full);
         report("Camera", problem === undefined);
         setStatus(describe({ ...sample, faces: visible }));
@@ -134,7 +137,7 @@ export function Camera({
       });
     });
     return stop;
-  }, [faces, virtual, retry, watch]);
+  }, [faces, several, virtual, retry, watch]);
 
   return (
     <div className="camera">
@@ -150,10 +153,12 @@ export function Camera({
           {error} <button onClick={() => setRetry(retry + 1)}>Retry</button>
         </span>
       ) : (
-        <span role="status">
-          {status}
-          {several && !full && ". This computer can only check for one face."}
-        </span>
+        <>
+          <span role="status">{status}</span>
+          {several && !full && (
+            <span role="status">This computer can only check for one face.</span>
+          )}
+        </>
       )}
     </div>
   );

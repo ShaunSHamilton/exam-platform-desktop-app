@@ -28,6 +28,10 @@ export class FaceWatch {
 
   /** The camera stopped, so nobody can be seen from now on. */
   end(now: number): FaceSignal[] {
+    // What was only suspected has to be seen again after a break.
+    this.presentSince = this.severalSince = this.aloneSince = undefined;
+    this.several = false;
+    this.most = 0;
     if (this.lost) return [];
     this.lost = true;
     this.absentSince ??= now;
@@ -39,7 +43,9 @@ export class FaceWatch {
       this.presentSince = undefined;
       this.absentSince ??= now;
       const limit = this.seen ? lostMs : neverSeenMs;
-      return now - this.absentSince >= limit ? this.end(now) : [];
+      if (this.lost || now - this.absentSince < limit) return [];
+      this.lost = true;
+      return [{ kind: "FaceLost" }];
     }
     this.seen = true;
     if (!this.lost) {

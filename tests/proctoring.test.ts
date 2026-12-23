@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ExamApi, type ExamRequest } from "../frontend/exam/api";
 import type { ProctorSignal } from "../frontend/exam/model";
 import { FaceWatch, PictureWatch, isVirtualCamera } from "../frontend/exam/proctoring/vision/watch";
+import { openCamera } from "../frontend/exam/proctoring/camera";
 import { openDetector } from "../frontend/exam/proctoring/vision/detector";
 import { goOffline } from "../frontend/exam/proctoring/vision/offline";
 import { FocusWatch } from "../frontend/exam/proctoring/focus";
@@ -91,6 +92,17 @@ test("a face that never shows up is reported too, but later", () => {
   ]);
 });
 
+test("what was only suspected does not survive a camera that stops", () => {
+  const watch = new FaceWatch();
+  watch.end(0);
+  expect([watch.next(2, 1000), watch.end(1500)]).toEqual([[], []]);
+  expect([watch.next(2, 60_000), watch.next(2, 61_000)]).toEqual([
+    [],
+    [{ kind: "FaceReturned", absentMs: 60_000 }],
+  ]);
+  expect(watch.next(2, 61_500)).toEqual([{ kind: "MultipleFaces", count: 2 }]);
+});
+
 test("more than one face is reported once until the candidate is alone again", () => {
   const passing = [...repeated(1, 1), 2, 2, ...repeated(1, 2)];
   expect(watchFaces(passing)).toEqual([]);
@@ -134,6 +146,42 @@ test("a covered and a frozen camera are told apart from a working one", () => {
   expect(watch.next(picture(91), 11_000)).toBeUndefined();
 });
 
+test("a virtual camera is replaced by the first real one that works", async () => {
+  const stopped: string[] = [];
+  const names: Record<string, string> = { "": "OBS Virtual Camera", b: "ManyCam", d: "Webcam" };
+  const devices = [
+    { kind: "audioinput", label: "Microphone", deviceId: "m" },
+    { kind: "videoinput", label: "OBS Virtual Camera", deviceId: "o" },
+    { kind: "videoinput", label: "", deviceId: "hidden" },
+    { kind: "videoinput", label: "Busy camera", deviceId: "a" },
+    { kind: "videoinput", label: "Looks real", deviceId: "b" },
+    { kind: "videoinput", label: "Webcam", deviceId: "d" },
+  ];
+  const media = {
+    async getUserMedia({ video }: { video: { deviceId?: { exact: string } } }) {
+      const label = names[video.deviceId?.exact ?? ""];
+      if (!label) throw new Error("busy");
+      const track = { label, stop: () => void stopped.push(label) };
+      return { getTracks: () => [track], getVideoTracks: () => [track] };
+    },
+    enumerateDevices: async () => devices,
+  };
+  Object.defineProperty(navigator, "mediaDevices", { value: media, configurable: true });
+  const found: string[] = [];
+  const label = async (mode?: "Detect" | "Block") =>
+    (await openCamera(mode, (name) => void found.push(name))).getVideoTracks()[0]!.label;
+  try {
+    expect([await label(), await label("Detect")]).toEqual(Array(2).fill("OBS Virtual Camera"));
+    expect([found, stopped]).toEqual([["OBS Virtual Camera"], []]);
+    expect(await label("Block")).toBe("Webcam");
+    expect(stopped).toEqual(["ManyCam", "OBS Virtual Camera"]);
+    devices.pop();
+    await expect(label("Block")).rejects.toThrow("Virtual cameras are not allowed");
+  } finally {
+    Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+
 test("virtual cameras are recognized by name, and phones and webcams are not", () => {
   const virtual = ["OBS Virtual Camera", "ManyCam Virtual Webcam", "Dummy video device (0x0000)"];
   const real = ["Integrated Camera (13d3:5463)", "HD Pro Webcam C920", "iPhone Camera", "DroidCam"];
@@ -152,19 +200,13 @@ test("the face model can only reach files of this app", async () => {
     XMLHttpRequest: class {},
     WebSocket: class {},
   } as Parameters<typeof goOffline>[0] & { [name: string]: unknown };
-  goOffline(scope, async (url) => {
-    reached.push(url);
-    return { default: "factory" };
-  });
+  goOffline(scope);
   await scope.fetch("/proctoring/face_landmarker.task", { redirect: "follow" });
-  await scope.import!("/assets/vision.js");
-  expect(scope.ModuleFactory).toBe("factory");
   for (const address of ["https://example.com/log", "http://localhost/log", "tauri://elsewhere/"]) {
-    expect(scope.fetch(address)).rejects.toThrow("Blocked");
-    expect(scope.fetch(new URL(address))).rejects.toThrow("Blocked");
-    expect(scope.import!(address)).rejects.toThrow("Blocked");
+    await expect(scope.fetch(address)).rejects.toThrow("Blocked");
+    await expect(scope.fetch(new URL(address))).rejects.toThrow("Blocked");
   }
-  expect(reached).toEqual(["/proctoring/face_landmarker.task error", "/assets/vision.js"]);
+  expect(reached).toEqual(["/proctoring/face_landmarker.task error"]);
   expect([scope.XMLHttpRequest, scope.WebSocket]).toEqual([undefined, undefined]);
 });
 

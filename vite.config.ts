@@ -45,7 +45,12 @@ export default defineConfig(({ mode }) => {
       visionNotices,
     ],
     worker: { format: "es" },
-    build: { sourcemap: true },
+    build: {
+      sourcemap: true,
+      rolldownOptions: {
+        input: ["index.html", "frontend/exam/proctoring/vision/frame.html"],
+      },
+    },
     // Vite options tailored for Tauri development, applied in `tauri dev` or `tauri build`:
     // 1. do not obscure Rust errors
     clearScreen: false,

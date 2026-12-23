@@ -1,5 +1,6 @@
 import PicoFace from "picoface";
-import type { Request, Response } from "./worker";
+import type { FrameWindow } from "./frame";
+import type { Request, Response } from "./model";
 
 const loadMs = 30_000;
 const answerMs = 10_000;
@@ -12,25 +13,66 @@ export type Detector = {
   close(): void;
 };
 
-async function openModel(): Promise<Detector> {
+/** Something that runs the model and takes messages. */
+type Host = {
+  port: Pick<Worker | MessagePort, "postMessage" | "onmessage">;
+  failed: Promise<never>;
+  close(): void;
+};
+
+function openWorker(): Host {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  const answer = (timeoutMs: number) =>
-    new Promise<Response>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("The face model is too slow.")), timeoutMs);
-      worker.onmessage = ({ data }: MessageEvent<Response>) => {
-        clearTimeout(timer);
+  const failed = new Promise<never>((_, reject) => {
+    worker.onerror = () => reject(new Error("The face model did not load."));
+  });
+  return { port: worker, failed, close: () => worker.terminate() };
+}
+
+/** A hidden page of this app, for systems that only draw 3D in a page. */
+async function openFrame(): Promise<Host> {
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.src = "/frontend/exam/proctoring/vision/frame.html";
+  const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+  document.body.append(frame);
+  await loaded;
+  const { port1: port, port2 } = new MessageChannel();
+  const close = () => {
+    port.close();
+    frame.remove();
+  };
+  const { connect } = frame.contentWindow as FrameWindow;
+  if (!connect) {
+    close();
+    throw new Error("The face model did not load.");
+  }
+  connect(port2);
+  return { port, failed: new Promise(() => {}), close };
+}
+
+/** The model needs WebGL. WebKitGTK does not have it in workers. */
+function workersDraw() {
+  if (typeof OffscreenCanvas === "undefined") return false;
+  return new OffscreenCanvas(1, 1).getContext("webgl2") !== null;
+}
+
+async function openModel(): Promise<Detector> {
+  const { port, failed, close } = workersDraw() ? openWorker() : await openFrame();
+  const answer = (timeoutMs: number) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const answered = new Promise<Response>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("The face model is too slow.")), timeoutMs);
+      port.onmessage = ({ data }: MessageEvent<Response>) => {
         if ("error" in data) reject(new Error(data.error));
         else resolve(data);
       };
-      worker.onerror = () => {
-        clearTimeout(timer);
-        reject(new Error("The face model did not load."));
-      };
     });
+    return Promise.race([answered, failed]).finally(() => clearTimeout(timer));
+  };
   try {
     await answer(loadMs);
   } catch (error) {
-    worker.terminate();
+    close();
     throw error;
   }
   return {
@@ -38,11 +80,11 @@ async function openModel(): Promise<Detector> {
     async faces(frame) {
       const result = answer(answerMs);
       const request: Request = { frame, at: performance.now() };
-      worker.postMessage(request, [frame.data.buffer]);
+      port.postMessage(request, [frame.data.buffer]);
       const data = await result;
       return "faces" in data ? data.faces : 0;
     },
-    close: () => worker.terminate(),
+    close,
   };
 }
 
