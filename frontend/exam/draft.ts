@@ -9,11 +9,22 @@ export class Draft {
   private writing?: Promise<boolean>;
   private timeout?: ReturnType<typeof setTimeout>;
   private failures = 0;
+  private open = true;
 
   constructor(
     private readonly save: (answer: Answer) => Promise<void>,
     private readonly report: (state: SaveState) => void,
   ) {}
+
+  /** Later retries could reach another attempt, so nothing is retried after the page is left. */
+  close() {
+    this.open = false;
+    void this.flush();
+  }
+
+  reopen() {
+    this.open = true;
+  }
 
   change(answer: Answer) {
     this.pending = answer;
@@ -48,7 +59,7 @@ export class Draft {
         } catch (error) {
           this.pending ??= answer;
           this.report("failed");
-          if (transient(error)) {
+          if (this.open && transient(error)) {
             const delay = Math.min(2000 * 2 ** this.failures++, 30_000);
             clearTimeout(this.timeout);
             this.timeout = setTimeout(() => void this.flush(), delay);

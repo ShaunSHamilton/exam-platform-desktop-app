@@ -97,6 +97,13 @@ impl Attempt {
         }
     }
 
+    fn sitting(&self) -> Result<(&str, Instant), u16> {
+        match (&self.token, &self.view) {
+            (Some(token), View::Exam { deadline, .. }) => Ok((token, *deadline)),
+            _ => Err(StatusCode::UNAUTHORIZED.as_u16()),
+        }
+    }
+
     fn expire(&mut self, app: &AppHandle) {
         *self = Self::default();
         self.view = View::Error { message: INVALID };
@@ -293,6 +300,11 @@ pub fn open_web_app(app: AppHandle) -> Result<(), &'static str> {
 #[tauri::command]
 pub async fn view(desktop: State<'_, Desktop>) -> Result<View, ()> {
     Ok(desktop.attempt.lock().await.view.clone())
+}
+
+#[tauri::command]
+pub fn protection_works(app: AppHandle) -> bool {
+    app.state::<ExamShield>().works()
 }
 
 /// Takes a screenshot and throws it away, so that problems and permission prompts come up before

@@ -14,7 +14,7 @@ use super::Desktop;
 pub(super) const UNREACHABLE: u16 = 0;
 const PROBE_EVERY: Duration = Duration::from_secs(3);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_ERROR_RETRIES: u32 = 4;
+const MAX_ERROR_RETRIES: u32 = 6;
 const MAX_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Serialize)]
@@ -96,18 +96,30 @@ pub fn connection(desktop: tauri::State<'_, Desktop>) -> Connection {
 }
 
 #[derive(Default)]
-pub(super) struct Backoff(u32);
+pub(super) struct Backoff {
+    tries: u32,
+    errors: u32,
+}
 
 impl Backoff {
     /// The delay before another try, or `None` when the failure is final.
     /// An unreachable service is retried for as long as the session lasts.
     pub(super) fn next(&mut self, status: u16) -> Option<Duration> {
         let transient = matches!(status, UNREACHABLE | 408 | 500 | 502 | 503 | 504);
-        if !transient || status != UNREACHABLE && self.0 >= MAX_ERROR_RETRIES {
-            return None;
+        if status == UNREACHABLE {
+            self.errors = 0;
+        } else {
+            if !transient || self.errors >= MAX_ERROR_RETRIES {
+                return None;
+            }
+            // A service that just came back deserves quick tries again.
+            if self.errors == 0 {
+                self.tries = 0;
+            }
+            self.errors += 1;
         }
-        let delay = Duration::from_secs(1 << self.0.min(5)).min(MAX_DELAY);
-        self.0 += 1;
+        let delay = Duration::from_secs(1 << self.tries.min(5)).min(MAX_DELAY);
+        self.tries += 1;
         Some(delay)
     }
 }
@@ -139,7 +151,17 @@ mod tests {
         let delays: Vec<_> = std::iter::from_fn(|| backoff.next(503))
             .map(|delay| delay.as_secs())
             .collect();
-        assert_eq!(delays, [1, 2, 4, 8]);
+        assert_eq!(delays, [1, 2, 4, 8, 16, 30]);
+    }
+
+    #[test]
+    fn a_long_outage_leaves_every_server_error_retry_for_the_recovery() {
+        let mut backoff = Backoff::default();
+        for _ in 0..50 {
+            backoff.next(UNREACHABLE).unwrap();
+        }
+        assert_eq!(backoff.next(503), Some(Duration::from_secs(1)));
+        assert_eq!(backoff.next(503), Some(Duration::from_secs(2)));
     }
 
     #[test]

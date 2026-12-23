@@ -52,6 +52,7 @@ fn main() -> ExitCode {
             attempt::delivery::wait,
             attempt::link::connection,
             attempt::check_screenshots,
+            attempt::protection_works,
             attempt::displays::display_settings,
             #[cfg(windows)]
             attempt::displays::disable_display,

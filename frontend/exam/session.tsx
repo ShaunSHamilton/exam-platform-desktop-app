@@ -130,6 +130,7 @@ function Page({
 
   useEffect(() => {
     const controller = new AbortController();
+    draft.reopen();
     setError("");
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
@@ -146,13 +147,12 @@ function Page({
     });
     return () => {
       controller.abort();
-      void draft.flush();
+      draft.close();
     };
   }, [api, id, draft, retry]);
   useConnection(() => {
     if (!delivery) setRetry((n) => n + 1);
     if (state === "failed") void draft.flush();
-    setSubmitError(false);
   });
   const item = delivery?.item;
   useEffect(() => {

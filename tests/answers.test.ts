@@ -62,6 +62,29 @@ describe("save before leaving", () => {
       vi.useRealTimers();
     }
   });
+  test("leaving the page sends once more but never retries into a later attempt", async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: Answer[] = [];
+      const draft = new Draft(
+        async (answer) => {
+          sent.push(answer);
+          throw new ExamError(0);
+        },
+        () => {},
+      );
+      draft.change(last);
+      expect(await draft.flush()).toBe(false);
+      draft.close();
+      for (let i = 0; i < 60; i++) {
+        vi.advanceTimersByTime(1000);
+        for (let j = 0; j < 8; j++) await Promise.resolve();
+      }
+      expect(sent).toEqual([last, last]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test("serializes edits made during an outstanding save", async () => {
     const gate = Promise.withResolvers<void>();
     const sent: Answer[] = [];

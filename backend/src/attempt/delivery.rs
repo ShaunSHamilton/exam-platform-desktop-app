@@ -6,7 +6,10 @@ use std::{
 use reqwest::{Method, RequestBuilder, Response, StatusCode, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State, Webview, ipc::JavaScriptChannelId};
+use tauri::{
+    AppHandle, Manager, State, Webview,
+    ipc::{Channel, JavaScriptChannelId},
+};
 use tracing::Instrument;
 
 use super::{
@@ -175,35 +178,104 @@ impl Drop for Queued<'_> {
 }
 
 impl Desktop {
+    pub(super) async fn holds(&self, token: &str) -> bool {
+        self.attempt.lock().await.token.as_deref() == Some(token)
+    }
+
     /// Sends proctoring reports one at a time, oldest first, and retries through outages.
-    async fn persist(
+    async fn report(
         &self,
         app: &AppHandle,
-        request: RequestBuilder,
-        expected: Expected,
-        token: &str,
-    ) -> Result<Reply, u16> {
-        let _turn = self.reports.lock().await;
+        operation: Operation,
+        captured: Option<Channel<()>>,
+    ) -> Result<(), u16> {
+        // Joining the queue first keeps the order, however long this report takes to prepare.
+        let (_turn, prepared) = tokio::try_join!(
+            async { Ok(self.reports.lock().await) },
+            self.prepare(app, operation, captured)
+        )?;
+        let Some(Report {
+            token,
+            request,
+            queued: _queued,
+        }) = prepared
+        else {
+            return Ok(());
+        };
         let mut backoff = Backoff::default();
-        loop {
-            if self.attempt.lock().await.token.as_deref() != Some(token) {
-                return Err(StatusCode::UNAUTHORIZED.as_u16());
-            }
+        while self.holds(&token).await {
             let copy = request
                 .try_clone()
                 .ok_or(StatusCode::BAD_REQUEST.as_u16())?;
-            let result = send(copy, expected).await;
+            let result = send(copy, Expected::Empty).await;
             self.link.observe(app, &result);
-            let delay = result
-                .as_ref()
-                .err()
-                .and_then(|status| backoff.next(*status));
-            match delay {
-                Some(delay) => self.link.pause(delay).await,
-                None => return result,
-            }
+            let Err(status) = result else {
+                return Ok(());
+            };
+            let Some(delay) = backoff.next(status) else {
+                let mut attempt = self.attempt.lock().await;
+                if status == StatusCode::UNAUTHORIZED.as_u16()
+                    && attempt.token.as_deref() == Some(&token)
+                {
+                    attempt.expire(app);
+                }
+                return Err(status);
+            };
+            self.link.pause(delay).await;
         }
+        Err(StatusCode::UNAUTHORIZED.as_u16())
     }
+
+    async fn prepare(
+        &self,
+        app: &AppHandle,
+        mut operation: Operation,
+        captured: Option<Channel<()>>,
+    ) -> Result<Option<Report<'_>>, u16> {
+        let shown = follow_focus(self, &mut operation).await;
+        let (token, request, expected) = {
+            let attempt = self.attempt.lock().await;
+            let (token, deadline) = attempt.sitting()?;
+            if Instant::now() >= deadline {
+                return Err(StatusCode::FORBIDDEN.as_u16());
+            }
+            let (request, expected) = self
+                .delivery_request(operation, token, &attempt.proctoring)
+                .map_err(|status| status.as_u16())?;
+            (token.to_owned(), request, expected)
+        };
+        let Expected::Screenshot(size) = expected else {
+            return Ok(Some(Report {
+                token,
+                request,
+                queued: None,
+            }));
+        };
+        let shield = app.state::<ExamShield>();
+        let shot = proctoring::capture(size, shown, &shield, Some((self, &token)))
+            .await
+            .map_err(|status| status.as_u16())?;
+        if let Some(captured) = captured {
+            let _ = captured.send(());
+        }
+        let Some(shot) = shot else {
+            return Ok(None);
+        };
+        tracing::debug!(target: "proctoring", width = shot.width, height = shot.height, bytes = shot.bytes.len(), "captured JPEG");
+        let queued = Queued::new(&self.queued, shot.bytes.len())
+            .ok_or(StatusCode::INSUFFICIENT_STORAGE.as_u16())?;
+        Ok(Some(Report {
+            token,
+            request: request.body(shot.bytes),
+            queued: Some(queued),
+        }))
+    }
+}
+
+struct Report<'a> {
+    token: String,
+    request: RequestBuilder,
+    queued: Option<Queued<'a>>,
 }
 
 async fn audio(response: Response) -> Result<Reply, StatusCode> {
@@ -311,63 +383,28 @@ async fn deliver_inner(
     app: AppHandle,
     desktop: State<'_, Desktop>,
     webview: Webview,
-    mut operation: Operation,
+    operation: Operation,
     captured: Option<JavaScriptChannelId>,
 ) -> Result<Reply, u16> {
-    let captured = captured.map(|id| id.channel_on::<_, ()>(webview));
-    let shown = follow_focus(&desktop, &mut operation).await;
-    let attempt = desktop.attempt.lock().await;
-    let View::Exam { deadline, .. } = attempt.view else {
-        return Err(StatusCode::UNAUTHORIZED.as_u16());
-    };
-    let report = matches!(
+    if matches!(
         operation,
         Operation::Event { .. } | Operation::Screenshot { .. }
-    );
-    if report && Instant::now() >= deadline {
-        return Err(StatusCode::FORBIDDEN.as_u16());
+    ) {
+        let captured = captured.map(|id| id.channel_on(webview));
+        return desktop
+            .report(&app, operation, captured)
+            .await
+            .map(|()| Reply::Empty);
     }
-    let token = attempt
-        .token
-        .clone()
-        .ok_or(StatusCode::UNAUTHORIZED.as_u16())?;
+    let attempt = desktop.attempt.lock().await;
+    let token = attempt.sitting()?.0.to_owned();
     let (request, expected) = desktop
         .delivery_request(operation, &token, &attempt.proctoring)
         .map_err(|status| status.as_u16())?;
     let submitting = matches!(expected, Expected::Submission);
-    let mut queued = None;
     let submission_guard = submitting.then_some(attempt);
-    let request = if let Expected::Screenshot(size) = expected {
-        let shield = app.state::<ExamShield>();
-        let Some(shot) = proctoring::capture(size, shown, &shield)
-            .await
-            .map_err(|status| status.as_u16())?
-        else {
-            return Ok(Reply::Empty);
-        };
-        tracing::debug!(target: "proctoring", width = shot.width, height = shot.height, bytes = shot.bytes.len(), "captured JPEG");
-        if let Some(captured) = captured {
-            let _ = captured.send(());
-        }
-        if desktop.attempt.lock().await.token.as_ref() != Some(&token) {
-            return Err(StatusCode::UNAUTHORIZED.as_u16());
-        }
-        queued = Some(
-            Queued::new(&desktop.queued, shot.bytes.len())
-                .ok_or(StatusCode::INSUFFICIENT_STORAGE.as_u16())?,
-        );
-        request.body(shot.bytes)
-    } else {
-        request
-    };
-    let result = if report {
-        desktop.persist(&app, request, expected, &token).await
-    } else {
-        let result = send(request, expected).await;
-        desktop.link.observe(&app, &result);
-        result
-    };
-    drop(queued);
+    let result = send(request, expected).await;
+    desktop.link.observe(&app, &result);
     let mut attempt = match submission_guard {
         Some(guard) => guard,
         None => desktop.attempt.lock().await,

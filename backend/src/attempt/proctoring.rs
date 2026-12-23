@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::{
-    ExamShield,
+    Desktop, ExamShield,
     foreground::{self, Foreground},
 };
 
@@ -325,22 +325,24 @@ pub(super) async fn works(shield: &ExamShield) -> bool {
         max_width: 320,
         max_height: 320,
     };
-    capture(size, None, shield).await.is_ok()
+    capture(size, None, shield, None).await.is_ok()
 }
 
-/// Returns `None` when the candidate came back before the window they opened could be captured.
+/// Returns `None` when the candidate came back before the window they opened could be captured,
+/// or when the attempt ended first.
 pub(super) async fn capture(
     size: Size,
     shown: Option<Foreground>,
     shield: &ExamShield,
+    attempt: Option<(&Desktop, &str)>,
 ) -> Result<Option<Screenshot>, StatusCode> {
-    let mut failure = match capture_once(size, shown, shield).await {
+    let mut failure = match capture_once(size, shown, shield, attempt).await {
         Ok(shot) => return Ok(shot),
         Err(failure) => failure,
     };
     if failure.retry {
         tokio::time::sleep(CAPTURE_RETRY).await;
-        failure = match capture_once(size, shown, shield).await {
+        failure = match capture_once(size, shown, shield, attempt).await {
             Ok(shot) => return Ok(shot),
             Err(failure) => failure,
         };
@@ -360,6 +362,7 @@ async fn capture_once(
     size: Size,
     shown: Option<Foreground>,
     shield: &ExamShield,
+    attempt: Option<(&Desktop, &str)>,
 ) -> Result<Option<Screenshot>, Failure> {
     static CAPTURES: Semaphore = Semaphore::const_new(2);
     let permit = tokio::time::timeout(CAPTURE_LIMIT, CAPTURES.acquire())
@@ -367,6 +370,11 @@ async fn capture_once(
         .ok()
         .and_then(Result::ok)
         .ok_or_else(stuck)?;
+    if let Some((desktop, token)) = attempt
+        && !desktop.holds(token).await
+    {
+        return Ok(None);
+    }
     // Dropping either copy hides the exam again, so a capture that hangs cannot keep it visible.
     let lease = shield.lease();
     let visible = lease.clone();

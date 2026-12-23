@@ -173,10 +173,23 @@ export function ProctoringControls({
   const { contentProtection } = config;
   useEffect(() => {
     if (!contentProtection) return;
-    const listener = listen<boolean>("protection-changed", ({ payload }) =>
-      onStatus("ContentProtection", payload),
-    );
-    return () => void listener.then((off) => off()).catch(() => undefined);
+    let stopped = false;
+    let changed = false;
+    const listener = listen<boolean>("protection-changed", ({ payload }) => {
+      changed = true;
+      if (!stopped) onStatus("ContentProtection", payload);
+    });
+    // Protection starts before this page does, so its first failure may have passed already.
+    void listener
+      .then(() => invoke<boolean>("protection_works"))
+      .then((works) => {
+        if (!stopped && !changed) onStatus("ContentProtection", works);
+      })
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+      void listener.then((off) => off()).catch(() => undefined);
+    };
   }, [contentProtection]);
 
   const watchFocus = watches(config, "WindowFocus");

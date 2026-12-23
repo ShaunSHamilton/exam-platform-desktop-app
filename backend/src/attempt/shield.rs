@@ -12,6 +12,7 @@ const TRIES: usize = 3;
 struct State {
     protected: bool,
     captures: usize,
+    broken: bool,
 }
 
 /// Keeps the exam window out of other apps' captures, except while this app reads the screen.
@@ -70,7 +71,11 @@ impl<W: Surface> Shield<W> {
             if !applied {
                 tracing::error!(on, "could not change exam window protection");
             }
-            inner.surface.report(applied);
+            // Failing to lift protection only costs a screenshot, which is reported as such.
+            if on {
+                lock(&inner.state).broken = !applied;
+                inner.surface.report(applied);
+            }
             if let Some(visible) = visible {
                 let _ = visible.send(applied && !on);
             }
@@ -78,6 +83,10 @@ impl<W: Surface> Shield<W> {
         if !queued {
             tracing::error!("could not reach the exam window");
         }
+    }
+
+    pub fn works(&self) -> bool {
+        !lock(&self.0.state).broken
     }
 
     pub fn lease(&self) -> Lease<W> {
@@ -193,6 +202,7 @@ mod tests {
         /// Holds tasks back while the window thread is busy.
         busy: Mutex<Option<Vec<Task>>>,
         broken: std::sync::atomic::AtomicBool,
+        reported: Mutex<Vec<bool>>,
     }
 
     impl Surface for Arc<Window> {
@@ -204,14 +214,16 @@ mod tests {
             true
         }
         fn protect(&self, on: bool) -> bool {
-            let works = !self.broken.load(std::sync::atomic::Ordering::Relaxed);
+            let works = !on || !self.broken.load(std::sync::atomic::Ordering::Relaxed);
             if works {
                 lock(&self.changes).push(on);
             }
             works
         }
         fn composited(&self) {}
-        fn report(&self, _: bool) {}
+        fn report(&self, working: bool) {
+            lock(&self.reported).push(working);
+        }
     }
 
     impl Window {
@@ -275,13 +287,18 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_stays_hidden_is_not_captured() {
+    fn failing_to_restore_protection_is_never_reported_as_a_recovery() {
         let (shield, window) = shield();
         shield.protect(true);
+        assert!(shield.works());
         window
             .broken
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(!shield.lease().lower());
+        for _ in 0..2 {
+            assert!(shield.lease().lower());
+        }
+        assert!(!shield.works());
+        assert_eq!(*lock(&window.reported), [true, false, false]);
     }
 
     #[test]
