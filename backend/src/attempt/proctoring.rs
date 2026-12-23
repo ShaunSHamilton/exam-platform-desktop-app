@@ -25,6 +25,8 @@ pub(super) enum Trigger {
     FaceReturned,
     MultipleFaces,
     VirtualCamera,
+    GazeAway,
+    GazeReturned,
     WindowState,
     RestrictedInput,
     Interval,
@@ -45,6 +47,15 @@ enum Component {
     FaceDetection,
     FaceModel,
     Software,
+}
+
+/// As the candidate sees it.
+#[derive(Deserialize, Serialize)]
+enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,6 +90,13 @@ enum Details {
     VirtualCamera {
         name: String,
         blocked: bool,
+    },
+    GazeAway {
+        direction: Direction,
+        repeated: bool,
+    },
+    GazeReturned {
+        away_ms: u64,
     },
     WindowState {
         minimized: bool,
@@ -144,6 +162,8 @@ impl Event {
             Details::FaceReturned { .. } => Trigger::FaceReturned,
             Details::MultipleFaces { .. } => Trigger::MultipleFaces,
             Details::VirtualCamera { .. } => Trigger::VirtualCamera,
+            Details::GazeAway { .. } => Trigger::GazeAway,
+            Details::GazeReturned { .. } => Trigger::GazeReturned,
             Details::WindowState { .. } => Trigger::WindowState,
             Details::RestrictedInput { .. } => Trigger::RestrictedInput,
             Details::Interval => Trigger::Interval,
@@ -187,6 +207,12 @@ enum MonitorMode {
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Gaze {
+    away_seconds: u32,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 enum CameraMode {
     Detect,
     Block,
@@ -210,6 +236,8 @@ pub struct Policy {
     multiple_faces: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     virtual_camera: Option<CameraMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gaze: Option<Gaze>,
     #[serde(skip_serializing_if = "Option::is_none")]
     monitors: Option<MonitorMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +286,10 @@ impl Policy {
             return false;
         }
         self.software.as_ref().is_none_or(software::Policy::valid)
+            && self
+                .gaze
+                .as_ref()
+                .is_none_or(|gaze| (2..=60).contains(&gaze.away_seconds))
     }
 
     pub(super) fn cover_displays(&self) -> bool {
@@ -275,6 +307,7 @@ impl Policy {
             Trigger::FaceLost | Trigger::FaceReturned => self.face_detection,
             Trigger::MultipleFaces => self.multiple_faces,
             Trigger::VirtualCamera => self.virtual_camera.is_some(),
+            Trigger::GazeAway | Trigger::GazeReturned => self.gaze.is_some(),
             Trigger::RestrictedInput => self.restricted_input.is_some(),
             Trigger::Displays => self.monitors.is_some(),
             Trigger::Software => self.software.is_some(),

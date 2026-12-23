@@ -6,6 +6,8 @@ export type ProctorSignal =
   | { kind: "FaceReturned"; absentMs: number }
   | { kind: "MultipleFaces"; count: number }
   | { kind: "VirtualCamera"; name: string; blocked: boolean }
+  | { kind: "GazeAway"; direction: Direction; repeated: boolean }
+  | { kind: "GazeReturned"; awayMs: number }
   | { kind: "WindowState"; minimized: boolean }
   | { kind: "RestrictedInput"; input: RestrictedInput; blocked: boolean }
   | { kind: "Interval" }
@@ -14,6 +16,8 @@ export type ProctorSignal =
   | { kind: "MonitoringStatus"; component: Monitor; working: boolean }
   | { kind: "Displays"; count: number; mirrored: boolean }
   | ({ kind: "Software"; running: boolean } & FoundSoftware);
+/** As the candidate sees it. */
+export type Direction = "Left" | "Right" | "Up" | "Down";
 export type FoundSoftware = { category: SoftwareCategory; app: string };
 export type SoftwareCategory =
   | "Meeting"
@@ -42,6 +46,7 @@ export type Proctoring = {
   faceDetection?: boolean;
   multipleFaces?: boolean;
   virtualCamera?: "Detect" | "Block";
+  gaze?: { awaySeconds: number };
   screenshots?: {
     triggers: ProctorSignal["kind"][];
     maxWidth: number;

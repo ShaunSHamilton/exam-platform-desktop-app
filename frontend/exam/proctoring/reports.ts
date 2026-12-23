@@ -18,6 +18,9 @@ function detects(config: Proctoring, trigger: Trigger) {
       return config.multipleFaces === true;
     case "VirtualCamera":
       return config.virtualCamera !== undefined;
+    case "GazeAway":
+    case "GazeReturned":
+      return config.gaze !== undefined;
     case "RestrictedInput":
       return config.restrictedInput !== undefined;
     case "Displays":

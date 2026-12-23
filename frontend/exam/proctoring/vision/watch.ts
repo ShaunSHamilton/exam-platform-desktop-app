@@ -87,7 +87,10 @@ export class PictureWatch {
   private last?: number;
   private sameSince = 0;
 
-  next({ data }: Pick<ImageData, "data">, now: number): PictureProblem | undefined {
+  next(
+    { data }: Pick<ImageData, "data">,
+    now: number,
+  ): { fresh: boolean; problem?: PictureProblem } {
     let hash = 0;
     let light = 0;
     // Every 4th pixel. Real cameras have noise, so two pictures are never equal.
@@ -96,10 +99,11 @@ export class PictureWatch {
       light += red * 0.3 + green * 0.6 + blue * 0.1;
       hash = (Math.imul(hash, 31) + ((red << 16) | (green << 8) | blue)) | 0;
     }
-    if (hash !== this.last) this.sameSince = now;
+    const fresh = hash !== this.last;
+    if (fresh) this.sameSince = now;
     this.last = hash;
-    if (light / (data.length / 16) < darkLevel) return "dark";
-    if (now - this.sameSince >= frozenMs) return "frozen";
+    if (light / (data.length / 16) < darkLevel) return { fresh, problem: "dark" };
+    return { fresh, problem: now - this.sameSince >= frozenMs ? "frozen" : undefined };
   }
 }
 

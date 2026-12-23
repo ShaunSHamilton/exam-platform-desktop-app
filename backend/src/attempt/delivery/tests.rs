@@ -247,6 +247,10 @@ fn software_is_reported_only_with_its_setting() {
     let request = request.build().unwrap();
     let query = request.url().query().unwrap();
     assert!(query.ends_with("category=Recording&app=OBS+Studio&running=true"));
+    for (away_seconds, valid) in [(1, false), (2, true), (60, true), (61, false)] {
+        let paper = json!({"proctoring": {"gaze": {"awaySeconds": away_seconds}}});
+        assert_eq!(Policy::from_paper(&paper).is_ok(), valid);
+    }
     for apps in [
         json!([" "]),
         json!(["a".repeat(101)]),
