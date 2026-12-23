@@ -153,6 +153,43 @@ fn paper_enables_face_and_monitor_features() {
 }
 
 #[test]
+fn optional_signals_need_their_setting_and_their_trigger() {
+    let desktop = Desktop::new().unwrap();
+    let input = json!({"kind":"RestrictedInput", "at":1, "questionId":"q", "input":"Paste", "blocked":true});
+    let interval = json!({"kind":"Interval", "at":1, "questionId":"q"});
+    let state = json!({"kind":"WindowState", "at":1, "questionId":"q", "minimized":true});
+    let allowed = |kind: &str, event: &Value, policy: &Policy| {
+        let operation = serde_json::from_value(json!({"kind":kind,"event":event})).unwrap();
+        desktop
+            .delivery_request(operation, "test-token", policy)
+            .ok()
+            .map(|(req, _)| req.build().unwrap())
+    };
+    let triggers = json!(["RestrictedInput", "Interval", "WindowState"]);
+    let bare = Policy::from_paper(&json!({"proctoring": {
+        "events": triggers,
+        "screenshots": {"triggers":triggers, "maxWidth":640, "maxHeight":360}
+    }}))
+    .unwrap();
+    for event in [&input, &interval] {
+        assert!(allowed("event", event, &bare).is_none());
+        assert!(allowed("screenshot", event, &bare).is_none());
+    }
+    assert!(allowed("event", &state, &bare).is_some());
+    let full = Policy::from_paper(&json!({"proctoring": {
+        "events": triggers,
+        "restrictedInput": "Block",
+        "screenshots": {"triggers":triggers, "maxWidth":640, "maxHeight":360, "intervalSeconds":60}
+    }}))
+    .unwrap();
+    assert!(allowed("event", &interval, &full).is_none());
+    assert!(allowed("screenshot", &interval, &full).is_some());
+    let shot = allowed("screenshot", &input, &full).unwrap();
+    let query = shot.url().query().unwrap();
+    assert!(query.contains("input=Paste") && query.contains("blocked=true"));
+}
+
+#[test]
 fn question_ids_cannot_remove_path_segments() {
     let desktop = Desktop::new().unwrap();
     for id in ["", ".", ".."] {

@@ -12,6 +12,19 @@ pub(super) enum Trigger {
     QuestionNavigation,
     QuestionSubmission,
     FaceLost,
+    WindowState,
+    RestrictedInput,
+    Interval,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Input {
+    Copy,
+    Cut,
+    Paste,
+    ContextMenu,
+    Print,
+    PrintScreen,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -21,6 +34,9 @@ enum Details {
     QuestionNavigation { to_question_id: String },
     QuestionSubmission,
     FaceLost,
+    WindowState { minimized: bool },
+    RestrictedInput { input: Input, blocked: bool },
+    Interval,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -39,6 +55,9 @@ impl Event {
             Details::QuestionNavigation { .. } => Trigger::QuestionNavigation,
             Details::QuestionSubmission => Trigger::QuestionSubmission,
             Details::FaceLost => Trigger::FaceLost,
+            Details::WindowState { .. } => Trigger::WindowState,
+            Details::RestrictedInput { .. } => Trigger::RestrictedInput,
+            Details::Interval => Trigger::Interval,
         }
     }
 }
@@ -51,8 +70,11 @@ pub(super) struct Size {
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Screenshots {
     triggers: Vec<Trigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interval_seconds: Option<u32>,
     #[serde(flatten)]
     size: Size,
 }
@@ -61,6 +83,12 @@ struct Screenshots {
 enum MonitorMode {
     Detect,
     AllowDisable,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+enum InputMode {
+    Detect,
+    Block,
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -73,6 +101,8 @@ pub struct Policy {
     face_detection: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     monitors: Option<MonitorMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restricted_input: Option<InputMode>,
 }
 
 impl Policy {
@@ -89,25 +119,40 @@ impl Policy {
             serde_json::from_value(config.clone()).map_err(|_| StatusCode::BAD_GATEWAY)?;
         if let Some(shots) = &policy.screenshots
             && (!(1..=3840).contains(&shots.size.max_width)
-                || !(1..=3840).contains(&shots.size.max_height))
+                || !(1..=3840).contains(&shots.size.max_height)
+                || shots
+                    .interval_seconds
+                    .is_some_and(|seconds| !(30..=3600).contains(&seconds)))
         {
             return Err(StatusCode::BAD_GATEWAY);
         }
         Ok(policy)
     }
 
+    fn detects(&self, trigger: Trigger) -> bool {
+        match trigger {
+            Trigger::FaceLost => self.face_detection,
+            Trigger::RestrictedInput => self.restricted_input.is_some(),
+            Trigger::Interval => self
+                .screenshots
+                .as_ref()
+                .is_some_and(|shots| shots.interval_seconds.is_some()),
+            Trigger::WindowFocus
+            | Trigger::QuestionNavigation
+            | Trigger::QuestionSubmission
+            | Trigger::WindowState => true,
+        }
+    }
+
     pub fn reports(&self, event: &Event) -> bool {
-        matches!(
-            event.trigger(),
-            Trigger::WindowFocus | Trigger::QuestionNavigation
-        ) && self.events.contains(&event.trigger())
+        let trigger = event.trigger();
+        trigger != Trigger::Interval && self.detects(trigger) && self.events.contains(&trigger)
     }
 
     pub(super) fn screenshot(&self, event: &Event) -> Option<Size> {
         let shots = self.screenshots.as_ref()?;
         let trigger = event.trigger();
-        (shots.triggers.contains(&trigger) && (trigger != Trigger::FaceLost || self.face_detection))
-            .then_some(shots.size)
+        (shots.triggers.contains(&trigger) && self.detects(trigger)).then_some(shots.size)
     }
 }
 
@@ -188,6 +233,16 @@ mod tests {
                 "maxWidth":width,"maxHeight":360,"triggers":["QuestionSubmission"]
             }}});
             assert!(Policy::from_paper(&paper).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_intervals_that_would_flood_or_never_fire() {
+        for (seconds, valid) in [(29, false), (30, true), (3600, true), (3601, false)] {
+            let paper = json!({"proctoring":{"screenshots":{
+                "maxWidth":640,"maxHeight":360,"triggers":["Interval"],"intervalSeconds":seconds
+            }}});
+            assert_eq!(Policy::from_paper(&paper).is_ok(), valid);
         }
     }
 }

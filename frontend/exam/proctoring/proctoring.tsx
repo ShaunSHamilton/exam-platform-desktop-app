@@ -1,17 +1,35 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useEffectEvent, useState } from "react";
-import type { Proctoring, ProctorSignal } from "../model";
+import type { Proctoring, ProctorSignal, RestrictedInput } from "../model";
 import { Camera } from "./camera";
 import { Displays } from "./displays";
-import { Reports, takesScreenshot } from "./reports";
+import { watchInput } from "./input";
+import { Reports, sendsEvent, takesScreenshot, watches } from "./reports";
 
-const labels = {
+const labels: Record<ProctorSignal["kind"], string> = {
   WindowFocus: "window focus changes",
   QuestionNavigation: "question navigation",
   QuestionSubmission: "question submissions",
   FaceLost: "loss of face detection",
+  WindowState: "minimizing or restoring the exam window",
+  RestrictedInput: "copy, cut, paste, text drop, print, Print Screen or right-click use",
+  Interval: "a timer",
 };
 const triggers = Object.keys(labels) as ProctorSignal["kind"][];
+
+function moments(config: Proctoring) {
+  const seconds = config.screenshots?.intervalSeconds;
+  return triggers
+    .filter((trigger) => takesScreenshot(config, trigger))
+    .map((trigger) =>
+      trigger === "Interval" ? `a timer, about every ${seconds} seconds` : labels[trigger],
+    )
+    .join("; ");
+}
+
+export function jitter(ms: number, random = Math.random()) {
+  return ms * (0.75 + random / 2);
+}
 
 export function monitored(config: Proctoring) {
   return Boolean(
@@ -19,26 +37,28 @@ export function monitored(config: Proctoring) {
     config.webcam === true ||
     config.faceDetection === true ||
     config.monitors ||
+    config.restrictedInput ||
     triggers.some((trigger) => takesScreenshot(config, trigger)),
   );
 }
 
 export function ProctorNotice({ config }: { config: Proctoring }) {
   if (!monitored(config)) return null;
-  const screenshots = triggers.filter((trigger) => takesScreenshot(config, trigger));
+  const screenshots = triggers.some((trigger) => takesScreenshot(config, trigger));
+  const events = triggers.filter((trigger) => sendsEvent(config, trigger));
   return (
     <section className="proctor-notice">
       <h1>Exam monitoring</h1>
       <p>The timer and monitoring begin when you start the exam.</p>
       <ul>
-        {!!config.events?.length && (
-          <li>The exam service receives {config.events.map((kind) => labels[kind]).join(", ")}.</li>
+        {events.length > 0 && (
+          <li>The exam service receives {events.map((kind) => labels[kind]).join("; ")}.</li>
         )}
-        {screenshots.length > 0 && (
+        {screenshots && (
           <li>
             The exam service receives screenshots of your entire primary display on{" "}
-            {screenshots.map((kind) => labels[kind]).join(", ")}. Close private windows and
-            notifications. Screenshots can include other apps and the camera preview.
+            {moments(config)}. Close private windows and notifications. Screenshots can include
+            other apps and the camera preview.
           </li>
         )}
         {config.webcam === true && <li>You’ll see a live camera preview.</li>}
@@ -48,6 +68,12 @@ export function ProctorNotice({ config }: { config: Proctoring }) {
           </li>
         )}
         {config.monitors && <li>The app checks how many displays are connected.</li>}
+        {config.restrictedInput === "Block" && (
+          <li>
+            Copy, cut, paste, text drop, print and the right-click menu are turned off during the
+            exam.
+          </li>
+        )}
       </ul>
     </section>
   );
@@ -61,9 +87,8 @@ export function ProctoringControls({
   questionId: string;
 }) {
   const { config } = reports;
-  const [focusError, setFocusError] = useState(false);
-  const watchFocus =
-    config.events?.includes("WindowFocus") || takesScreenshot(config, "WindowFocus");
+  const [windowError, setWindowError] = useState(false);
+  const watchFocus = watches(config, "WindowFocus");
   const onFocus = useEffectEvent((focused: boolean) =>
     reports.signal(questionId, { kind: "WindowFocus", focused }),
   );
@@ -78,7 +103,7 @@ export function ProctoringControls({
         onFocus(payload);
       })
       .catch(() => {
-        if (!stopped) setFocusError(true);
+        if (!stopped) setWindowError(true);
       });
     return () => {
       stopped = true;
@@ -86,11 +111,67 @@ export function ProctoringControls({
     };
   }, [watchFocus]);
 
+  const watchState = watches(config, "WindowState");
+  const onState = useEffectEvent((minimized: boolean) =>
+    reports.signal(questionId, { kind: "WindowState", minimized }),
+  );
+  useEffect(() => {
+    if (!watchState) return;
+    let stopped = false;
+    let previous = false;
+    const appWindow = getCurrentWindow();
+    const check = async () => {
+      const minimized = await appWindow.isMinimized();
+      if (stopped || minimized === previous) return;
+      previous = minimized;
+      onState(minimized);
+    };
+    const fail = () => {
+      if (!stopped) setWindowError(true);
+    };
+    const listener = appWindow.onResized(() => void check().catch(fail)).catch(fail);
+    const timer = window.setInterval(() => void check().catch(fail), 1000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      void listener.then((off) => off?.());
+    };
+  }, [watchState]);
+
+  const { restrictedInput } = config;
+  const onInput = useEffectEvent((input: RestrictedInput, blocked: boolean) =>
+    reports.signal(questionId, { kind: "RestrictedInput", input, blocked }),
+  );
+  useEffect(() => {
+    if (!restrictedInput) return;
+    return watchInput(document, restrictedInput === "Block", onInput);
+  }, [restrictedInput]);
+
+  const interval = takesScreenshot(config, "Interval")
+    ? config.screenshots?.intervalSeconds
+    : undefined;
+  const onInterval = useEffectEvent(() => reports.signal(questionId, { kind: "Interval" }));
+  useEffect(() => {
+    if (!interval) return;
+    let timer: number;
+    const schedule = () => {
+      timer = window.setTimeout(
+        () => {
+          void onInterval();
+          schedule();
+        },
+        jitter(interval * 1000),
+      );
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [interval]);
+
   return (
     <>
       <div className="monitoring">
         <span>Monitoring on</span>
-        {focusError && <span role="alert">Could not monitor window focus.</span>}
+        {windowError && <span role="alert">Could not monitor the exam window.</span>}
         {config.monitors && <Displays allowDisable={config.monitors === "AllowDisable"} />}
       </div>
       {(config.webcam === true || config.faceDetection === true) && (
