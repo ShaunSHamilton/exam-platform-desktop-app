@@ -7,6 +7,7 @@ Candidates take freeCodeCamp exams in this Tauri app. It belongs to [freeCodeCam
 - `frontend/`: React UI and TanStack Router. Edit `frontend/routes/`, not generated `frontend/routeTree.gen.ts`. `frontend/attempt.tsx` connects the UI to native commands.
 - `backend/src/main.rs`: Tauri setup, cold and warm deep links, single-instance handling, and shutdown. `backend/src/attempt.rs`: link validation, API requests, and in-memory session state.
 - `runtime/`: environment, tracing, Sentry, and exit codes.
+- `frontend/exam/proctoring/` and `backend/src/attempt/proctoring.rs`: exam monitoring. `docs/proctoring.md` lists the settings and events that the exam API and dApp share. Update it with every change to them.
 
 ## Testing the desktop app end to end (Windows)
 
@@ -175,3 +176,11 @@ process.exit(0); // only ends the CDP connection; the app keeps running
 ### 5. Clean up
 
 - Stop only the processes you launched: `taskkill /T /F /PID <pid>` for the `tauri dev` tree, plus any `desktop-app.exe` or Vite process you started yourself. Stop them after the quit scenario, not instead of it.
+
+## Testing proctoring
+
+- Never use the real camera, microphone, or screen of the user. Replace `MediaDevices.prototype.getUserMedia` in the page and return a canvas stream or a `MediaStreamAudioDestinationNode`. Patch the prototype: WebKit drops patches on `navigator.mediaDevices`.
+- Windows cannot take screenshots of a hidden desktop, so `Screenshots` is reported as not working there. Test pictures, displays, and covers on Linux.
+- On Linux, run a packaged debug build (`bun run tauri build --debug --no-bundle --config backend/tauri.dev.conf.json`) in a container with `Xorg` and its dummy driver for two displays, `openbox`, and `tauri-driver`. Give the container `--shm-size=1g`.
+- `tauri-driver` sessions grant the camera and microphone by themselves. Test `backend/src/permission.rs` without it, for example with `xdotool`.
+- Recording answers on Linux needs the GStreamer `bad` plugins (`transcodebin`).
